@@ -318,6 +318,35 @@ template <typename BoosterT> float one_round_gap(Config const &cfg, RegData cons
                         fit_predict<BoosterT>(cfg, data, 1, false));
 }
 
+// The same fit down each objective path: the host objective forced, then the
+// resident one.
+struct BothPaths
+{
+    std::vector<float> host;
+    std::vector<float> res;
+};
+
+// Fits `iters` rounds down each path, host first, and reports their gap
+// under `tag`.
+template <typename BoosterT>
+BothPaths fit_both_paths(char const *tag, Config const &cfg, RegData const &data,
+                         size_t iters)
+{
+    BothPaths both{.host = fit_predict<BoosterT>(cfg, data, iters, true),
+                   .res  = fit_predict<BoosterT>(cfg, data, iters, false)};
+    report(tag, both.host, both.res, data.y);
+    return both;
+}
+
+// The contract between the two paths: r2 within `r2_margin`, and every
+// prediction within `max_diff`.
+void require_paths_agree(BothPaths const &both, std::vector<float> const &y,
+                         double r2_margin, float max_diff)
+{
+    REQUIRE(r2_of(both.res, y) == Catch::Approx(r2_of(both.host, y)).margin(r2_margin));
+    REQUIRE(max_abs_diff(both.host, both.res) < max_diff);
+}
+
 template <typename G, typename BoosterT = Booster<MSEObjective, G, AllRowsSampler>>
 std::vector<uint8_t> fit_bytes(Config cfg, RegData const &data, size_t iters,
                                bool host_forced)
@@ -401,15 +430,13 @@ TEST_CASE("Resident MSE matches host-objective GPU (depthwise)",
     test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 11);
     auto const cfg  = reg_cfg();
-    auto const host = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("depthwise", host, res, data.y);
+    auto const both =
+        fit_both_paths<MseBooster<CudaDepthwiseGrower>>("depthwise", cfg, data, 40);
 
     // Both paths build histograms and root sums on the device (identity fit),
     // so the only divergence is atomic-add ordering: r2 holds to four decimals.
-    REQUIRE(r2_of(res, data.y) > 0.9);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 2e-2F);
+    REQUIRE(r2_of(both.res, data.y) > 0.9);
+    require_paths_agree(both, data.y, 1e-4, 2e-2F);
 }
 
 TEST_CASE("Resident MSE matches host-objective GPU (levelwise)", "[cuda][resident]")
@@ -417,13 +444,11 @@ TEST_CASE("Resident MSE matches host-objective GPU (levelwise)", "[cuda][residen
     test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 13);
     auto const cfg  = reg_cfg();
-    auto const host = fit_predict<MseBooster<CudaObliviousGrower>>(cfg, data, 40, true);
-    auto const res = fit_predict<MseBooster<CudaObliviousGrower>>(cfg, data, 40, false);
-    report("levelwise", host, res, data.y);
+    auto const both =
+        fit_both_paths<MseBooster<CudaObliviousGrower>>("levelwise", cfg, data, 40);
 
-    REQUIRE(r2_of(res, data.y) > 0.9);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 2e-2F);
+    REQUIRE(r2_of(both.res, data.y) > 0.9);
+    require_paths_agree(both, data.y, 1e-4, 2e-2F);
 }
 
 TEST_CASE("Resident MSE reaches a reasonable multi-tree r2", "[cuda][resident]")
@@ -484,11 +509,8 @@ TEST_CASE("Resident MSE matches host-objective GPU under Bernoulli sampling",
     Config     cfg        = reg_cfg();
     cfg.sampler.subsample = 0.7F; // drop ~30% of rows per tree
 
-    auto const host =
-        fit_predict<MseBernoulliBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res =
-        fit_predict<MseBernoulliBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("bernoulli", host, res, data.y);
+    auto const both = fit_both_paths<MseBernoulliBooster<CudaDepthwiseGrower>>(
+        "bernoulli", cfg, data, 40);
 
     // A row subset makes begin_root sum the root grad/hess differently on each
     // path: the host objective reduces on the CPU (serial), while resident
@@ -496,9 +518,8 @@ TEST_CASE("Resident MSE matches host-objective GPU under Bernoulli sampling",
     // reduction-order gap seeds the root split and compounds over rounds, so
     // this case tolerates a wider band than the identity fits above; both
     // models are equally accurate (the r2 gap stays in the third decimal).
-    REQUIRE(r2_of(res, data.y) > 0.9);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(3e-3));
-    REQUIRE(max_abs_diff(host, res) < 0.25F);
+    REQUIRE(r2_of(both.res, data.y) > 0.9);
+    require_paths_agree(both, data.y, 3e-3, 0.25F);
 }
 
 TEST_CASE("Escape hatch: BONSAI_HOST_OBJECTIVE forces the host path",
@@ -509,11 +530,11 @@ TEST_CASE("Escape hatch: BONSAI_HOST_OBJECTIVE forces the host path",
     auto const cfg  = reg_cfg();
     // With the hatch set the host objective path runs (resident never arms);
     // the model still trains, and matches the resident model within tolerance.
-    auto const host = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("hatch", host, res, data.y);
-    REQUIRE(r2_of(host, data.y) > 0.9);
-    REQUIRE(r2_of(host, data.y) == Catch::Approx(r2_of(res, data.y)).margin(1e-4));
+    auto const both =
+        fit_both_paths<MseBooster<CudaDepthwiseGrower>>("hatch", cfg, data, 40);
+    REQUIRE(r2_of(both.host, data.y) > 0.9);
+    REQUIRE(r2_of(both.host, data.y) ==
+            Catch::Approx(r2_of(both.res, data.y)).margin(1e-4));
 }
 
 double accuracy_of(std::vector<float> const &pred, std::vector<float> const &y)
@@ -537,18 +558,14 @@ TEST_CASE("Resident LogLoss matches host-objective GPU (depthwise)", "[cuda][res
     auto const cfg  = reg_cfg();
     // device_form_t<LogLoss> is DeviceLogLoss, so the resident sigmoid kernel
     // derives (p - y, p(1 - p)) on device; the host arm forces the CPU objective.
-    auto const host =
-        fit_predict<LogLossBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res =
-        fit_predict<LogLossBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("logloss", host, res, data.y);
+    auto const both =
+        fit_both_paths<LogLossBooster<CudaDepthwiseGrower>>("logloss", cfg, data, 40);
 
     // Identity fit: both arms build histograms and root sums on device, so the
     // only divergence is the sigmoid's transcendental ulp plus atomic-add order.
     // The four-decimal r2 convention holds; predictions agree closely.
-    REQUIRE(accuracy_of(res, data.y) > 0.9);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 5e-2F);
+    REQUIRE(accuracy_of(both.res, data.y) > 0.9);
+    require_paths_agree(both, data.y, 1e-4, 5e-2F);
 }
 
 TEST_CASE("Resident LogLoss matches host-objective GPU (levelwise)", "[cuda][resident]")
@@ -556,15 +573,11 @@ TEST_CASE("Resident LogLoss matches host-objective GPU (levelwise)", "[cuda][res
     test::skip_without_cuda("resident LogLoss needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 37, /*binary=*/true);
     auto const cfg  = reg_cfg();
-    auto const host =
-        fit_predict<LogLossBooster<CudaObliviousGrower>>(cfg, data, 40, true);
-    auto const res =
-        fit_predict<LogLossBooster<CudaObliviousGrower>>(cfg, data, 40, false);
-    report("logloss-ob", host, res, data.y);
+    auto const both = fit_both_paths<LogLossBooster<CudaObliviousGrower>>(
+        "logloss-ob", cfg, data, 40);
 
-    REQUIRE(accuracy_of(res, data.y) > 0.9);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 5e-2F);
+    REQUIRE(accuracy_of(both.res, data.y) > 0.9);
+    require_paths_agree(both, data.y, 1e-4, 5e-2F);
 }
 
 TEST_CASE("Resident Poisson matches host-objective GPU (depthwise)", "[cuda][resident]")
@@ -574,15 +587,11 @@ TEST_CASE("Resident Poisson matches host-objective GPU (depthwise)", "[cuda][res
     auto const cfg  = reg_cfg();
     // device_form_t<Poisson> is DevicePoisson: the resident kernel clamps the
     // score, exponentiates, and writes (mu - y, mu) exactly as the host does.
-    auto const host =
-        fit_predict<PoissonBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res =
-        fit_predict<PoissonBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("poisson", host, res, data.y);
+    auto const both =
+        fit_both_paths<PoissonBooster<CudaDepthwiseGrower>>("poisson", cfg, data, 40);
 
-    REQUIRE(std::isfinite(r2_of(res, data.y)));
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 5e-2F);
+    REQUIRE(std::isfinite(r2_of(both.res, data.y)));
+    require_paths_agree(both, data.y, 1e-4, 5e-2F);
 }
 
 TEST_CASE("Resident Poisson clamps runaway scores, parity holds at the clamp",
@@ -596,18 +605,14 @@ TEST_CASE("Resident Poisson clamps runaway scores, parity holds at the clamp",
     auto const data           = make_counts(4096, 4, 43, /*log_rate_offset=*/31.5F);
     Config     cfg            = reg_cfg();
     cfg.tree_config.max_depth = 3;
-    auto const host =
-        fit_predict<PoissonBooster<CudaDepthwiseGrower>>(cfg, data, 12, true);
-    auto const res =
-        fit_predict<PoissonBooster<CudaDepthwiseGrower>>(cfg, data, 12, false);
-    report("poisson-clamp", host, res, data.y);
+    auto const both           = fit_both_paths<PoissonBooster<CudaDepthwiseGrower>>(
+        "poisson-clamp", cfg, data, 12);
 
-    for (float const p : res)
+    for (float const p : both.res)
     {
         REQUIRE(std::isfinite(p));
     }
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-3));
-    REQUIRE(max_abs_diff(host, res) < 1e-1F);
+    require_paths_agree(both, data.y, 1e-3, 1e-1F);
 }
 
 TEST_CASE(
@@ -623,19 +628,15 @@ TEST_CASE(
 
     // Weighted resident vs weighted host: the device kernel scales (grad, hess)
     // by the resident weight, the same multiply the host arm applies on the CPU.
-    auto const host =
-        fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, wdata, 40, true);
-    auto const res =
-        fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, wdata, 40, false);
-    report("wmse", host, res, wdata.y);
-    REQUIRE(r2_of(res, wdata.y) == Catch::Approx(r2_of(host, wdata.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 2e-2F);
+    auto const both =
+        fit_both_paths<MseBooster<CudaDepthwiseGrower>>("wmse", cfg, wdata, 40);
+    require_paths_agree(both, wdata.y, 1e-4, 2e-2F);
 
     // Same features/labels, no weights: the weighted model must actually differ,
     // proving the weights reached the device gradient (not silently dropped).
     auto const unweighted =
         fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, udata, 40, false);
-    REQUIRE(max_abs_diff(res, unweighted) > 1e-3F);
+    REQUIRE(max_abs_diff(both.res, unweighted) > 1e-3F);
 }
 
 TEST_CASE("Resident weighted LogLoss under Bernoulli sampling matches host",
@@ -646,17 +647,13 @@ TEST_CASE("Resident weighted LogLoss under Bernoulli sampling matches host",
     Config cfg  = reg_cfg();
     cfg.sampler.subsample = 0.7F; // Bernoulli row sampling on top of weights
 
-    auto const host =
-        fit_predict<LogLossBernoulliBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res =
-        fit_predict<LogLossBernoulliBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("wlogloss-bern", host, res, data.y);
+    auto const both = fit_both_paths<LogLossBernoulliBooster<CudaDepthwiseGrower>>(
+        "wlogloss-bern", cfg, data, 40);
 
     // Bernoulli subsets reduce differently on host (serial) vs device (blocked),
     // widening the band as the MSE-Bernoulli case documents; both stay accurate.
-    REQUIRE(accuracy_of(res, data.y) > 0.85);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(3e-3));
-    REQUIRE(max_abs_diff(host, res) < 0.35F);
+    REQUIRE(accuracy_of(both.res, data.y) > 0.85);
+    require_paths_agree(both, data.y, 3e-3, 0.35F);
 }
 
 // ---- The leaf plane (docs/invariants.md) ------------------
@@ -666,15 +663,13 @@ TEST_CASE("Resident MSE matches host-objective GPU (leafwise)", "[cuda][resident
     test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 61);
     auto const cfg  = leaf_cfg();
-    auto const host = fit_predict<MseBooster<CudaLeafwiseGrower>>(cfg, data, 40, true);
-    auto const res  = fit_predict<MseBooster<CudaLeafwiseGrower>>(cfg, data, 40, false);
-    report("leafwise", host, res, data.y);
+    auto const both =
+        fit_both_paths<MseBooster<CudaLeafwiseGrower>>("leafwise", cfg, data, 40);
 
     // Both arms build histograms and root sums on the device (identity fit), so
     // the only divergence is atomic-add ordering: the four-decimal r2 holds.
-    REQUIRE(r2_of(res, data.y) > 0.9);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 2e-2F);
+    REQUIRE(r2_of(both.res, data.y) > 0.9);
+    require_paths_agree(both, data.y, 1e-4, 2e-2F);
 }
 
 TEST_CASE("Resident leafwise matches the CPU leafwise grower", "[cuda][resident]")
@@ -739,11 +734,8 @@ TEST_CASE("Resident leafwise matches host-objective GPU under Bernoulli sampling
     Config     cfg        = leaf_cfg();
     cfg.sampler.subsample = 0.7F; // drop ~30% of rows per tree
 
-    auto const host =
-        fit_predict<MseBernoulliBooster<CudaLeafwiseGrower>>(cfg, data, 40, true);
-    auto const res =
-        fit_predict<MseBernoulliBooster<CudaLeafwiseGrower>>(cfg, data, 40, false);
-    report("leaf-bern", host, res, data.y);
+    auto const both = fit_both_paths<MseBernoulliBooster<CudaLeafwiseGrower>>(
+        "leaf-bern", cfg, data, 40);
 
     // Same rule the depthwise Bernoulli case documents: a row subset reduces
     // serially on the host arm and blocked on the device arm, so the band is
@@ -751,9 +743,8 @@ TEST_CASE("Resident leafwise matches host-objective GPU under Bernoulli sampling
     // The accuracy floor is lower than the identity cases': a leaf budget of
     // 24 on 70% of the rows is a smaller model, and this gate only asks that
     // the fit learned, not that it matched the full-data arm.
-    REQUIRE(r2_of(res, data.y) > 0.85);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(3e-3));
-    REQUIRE(max_abs_diff(host, res) < 0.25F);
+    REQUIRE(r2_of(both.res, data.y) > 0.85);
+    require_paths_agree(both, data.y, 3e-3, 0.25F);
 }
 
 // INVARIANT: device-leaf-renewal-matches-host
@@ -775,28 +766,22 @@ TEMPLATE_TEST_CASE("ResidentRenewal: renewed leaves match the host on every plan
     Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
     cfg.objective.huber_delta    = 0.5F;
     cfg.objective.quantile_alpha = 0.75F;
-    auto const check             = [&](char const *tag, std::vector<float> const &host,
-                           std::vector<float> const &res)
+    auto const check             = [&](BothPaths const &both)
     {
-        report(tag, host, res, data.y);
-        REQUIRE(r2_of(res, data.y) > 0.8);
-        REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-        REQUIRE(max_abs_diff(host, res) < 2e-2F);
+        REQUIRE(r2_of(both.res, data.y) > 0.8);
+        require_paths_agree(both, data.y, 1e-4, 2e-2F);
     };
     SECTION("mae")
     {
-        check("mae", fit_predict<MaeBooster<TestType>>(cfg, data, 40, true),
-              fit_predict<MaeBooster<TestType>>(cfg, data, 40, false));
+        check(fit_both_paths<MaeBooster<TestType>>("mae", cfg, data, 40));
     }
     SECTION("huber")
     {
-        check("huber", fit_predict<HuberBooster<TestType>>(cfg, data, 40, true),
-              fit_predict<HuberBooster<TestType>>(cfg, data, 40, false));
+        check(fit_both_paths<HuberBooster<TestType>>("huber", cfg, data, 40));
     }
     SECTION("quantile")
     {
-        check("quantile", fit_predict<QuantileBooster<TestType>>(cfg, data, 40, true),
-              fit_predict<QuantileBooster<TestType>>(cfg, data, 40, false));
+        check(fit_both_paths<QuantileBooster<TestType>>("quantile", cfg, data, 40));
     }
 }
 
@@ -1010,11 +995,9 @@ TEST_CASE("ResidentRenewal: a renewed leaf clamps into its monotone fence",
     auto const data                      = make_regression(8192, 6, 73);
     Config     cfg                       = reg_cfg();
     cfg.tree_config.monotone_constraints = {+1, 0, 0, 0, 0, 0};
-    auto const host = fit_predict<MaeBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
-    auto const res = fit_predict<MaeBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
-    report("mae-fence", host, res, data.y);
-    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(host, data.y)).margin(1e-4));
-    REQUIRE(max_abs_diff(host, res) < 2e-2F);
+    auto const both =
+        fit_both_paths<MaeBooster<CudaDepthwiseGrower>>("mae-fence", cfg, data, 40);
+    require_paths_agree(both, data.y, 1e-4, 2e-2F);
 }
 
 TEST_CASE("ResidentRenewal: an oblivious monotone fit stays on the host",
