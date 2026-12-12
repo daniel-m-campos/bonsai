@@ -63,10 +63,7 @@ Config predict_cfg()
 
 TEST_CASE("cuda_predict matches the host binned walk", "[cuda][predict]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device predict needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device predict needs a usable CUDA device");
     auto const batch   = test::random_batch(4096, 5, 19);
     auto const mappers = BinMappers::fit(batch, BinMapperConfig{});
     auto const plane   = cuda_ingest(batch, mappers);
@@ -117,10 +114,7 @@ TEST_CASE("cuda_predict matches the host binned walk", "[cuda][predict]")
 
 TEST_CASE("cuda_predict walks a row view of the plane", "[cuda][predict][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device predict needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device predict needs a usable CUDA device");
     auto const batch   = test::random_batch(4096, 5, 19);
     auto const mappers = BinMappers::fit(batch, BinMapperConfig{});
     auto const plane   = cuda_ingest(batch, mappers);
@@ -186,10 +180,7 @@ TEST_CASE("cuda_predict walks a row view of the plane", "[cuda][predict][view]")
 TEST_CASE("cuda_predict matches the host binned walk for a levelwise model",
           "[cuda][predict][oblivious]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device predict needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device predict needs a usable CUDA device");
     auto const batch   = test::random_batch(4096, 5, 19);
     auto const mappers = BinMappers::fit(batch, BinMapperConfig{});
     auto const plane   = cuda_ingest(batch, mappers);

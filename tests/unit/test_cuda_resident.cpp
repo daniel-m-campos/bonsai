@@ -398,10 +398,7 @@ using QuantileBooster = Booster<QuantileObjective, G, AllRowsSampler>;
 TEST_CASE("Resident MSE matches host-objective GPU (depthwise)",
           "[cuda][resident][invariant]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 11);
     auto const cfg  = reg_cfg();
     auto const host = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 40, true);
@@ -417,10 +414,7 @@ TEST_CASE("Resident MSE matches host-objective GPU (depthwise)",
 
 TEST_CASE("Resident MSE matches host-objective GPU (levelwise)", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 13);
     auto const cfg  = reg_cfg();
     auto const host = fit_predict<MseBooster<CudaObliviousGrower>>(cfg, data, 40, true);
@@ -434,10 +428,7 @@ TEST_CASE("Resident MSE matches host-objective GPU (levelwise)", "[cuda][residen
 
 TEST_CASE("Resident MSE reaches a reasonable multi-tree r2", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 17);
     auto const cfg  = reg_cfg();
     auto const res = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 80, false);
@@ -447,10 +438,7 @@ TEST_CASE("Resident MSE reaches a reasonable multi-tree r2", "[cuda][resident]")
 
 TEST_CASE("Resident MSE warm-starts from loaded trees (depthwise)", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 19);
     auto const cfg  = reg_cfg();
 
@@ -491,10 +479,7 @@ TEST_CASE("Resident MSE warm-starts from loaded trees (depthwise)", "[cuda][resi
 TEST_CASE("Resident MSE matches host-objective GPU under Bernoulli sampling",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data       = make_regression(8192, 6, 23);
     Config     cfg        = reg_cfg();
     cfg.sampler.subsample = 0.7F; // drop ~30% of rows per tree
@@ -519,10 +504,7 @@ TEST_CASE("Resident MSE matches host-objective GPU under Bernoulli sampling",
 TEST_CASE("Escape hatch: BONSAI_HOST_OBJECTIVE forces the host path",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 29);
     auto const cfg  = reg_cfg();
     // With the hatch set the host objective path runs (resident never arms);
@@ -550,10 +532,7 @@ double accuracy_of(std::vector<float> const &pred, std::vector<float> const &y)
 
 TEST_CASE("Resident LogLoss matches host-objective GPU (depthwise)", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident LogLoss needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident LogLoss needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 31, /*binary=*/true);
     auto const cfg  = reg_cfg();
     // device_form_t<LogLoss> is DeviceLogLoss, so the resident sigmoid kernel
@@ -574,10 +553,7 @@ TEST_CASE("Resident LogLoss matches host-objective GPU (depthwise)", "[cuda][res
 
 TEST_CASE("Resident LogLoss matches host-objective GPU (levelwise)", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident LogLoss needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident LogLoss needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 37, /*binary=*/true);
     auto const cfg  = reg_cfg();
     auto const host =
@@ -593,10 +569,7 @@ TEST_CASE("Resident LogLoss matches host-objective GPU (levelwise)", "[cuda][res
 
 TEST_CASE("Resident Poisson matches host-objective GPU (depthwise)", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident Poisson needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident Poisson needs a usable CUDA device");
     auto const data = make_counts(8192, 6, 41);
     auto const cfg  = reg_cfg();
     // device_form_t<Poisson> is DevicePoisson: the resident kernel clamps the
@@ -615,10 +588,7 @@ TEST_CASE("Resident Poisson matches host-objective GPU (depthwise)", "[cuda][res
 TEST_CASE("Resident Poisson clamps runaway scores, parity holds at the clamp",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident Poisson needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident Poisson needs a usable CUDA device");
     // Counts around exp(31.5): the init score log(mean) > k_poisson_max_log, so
     // every row's score sits in the clamp region from round one and the device
     // kernel's fminf/fmaxf fires each gradient. Both arms clamp to the same
@@ -644,10 +614,7 @@ TEST_CASE(
     "Resident weighted MSE matches host-objective GPU and differs from unweighted",
     "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const wdata =
         make_regression(8192, 6, 47, /*binary=*/false, /*weighted=*/true);
     auto const udata =
@@ -674,10 +641,7 @@ TEST_CASE(
 TEST_CASE("Resident weighted LogLoss under Bernoulli sampling matches host",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident LogLoss needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident LogLoss needs a usable CUDA device");
     auto   data = make_regression(8192, 6, 53, /*binary=*/true, /*weighted=*/true);
     Config cfg  = reg_cfg();
     cfg.sampler.subsample = 0.7F; // Bernoulli row sampling on top of weights
@@ -699,10 +663,7 @@ TEST_CASE("Resident weighted LogLoss under Bernoulli sampling matches host",
 
 TEST_CASE("Resident MSE matches host-objective GPU (leafwise)", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 61);
     auto const cfg  = leaf_cfg();
     auto const host = fit_predict<MseBooster<CudaLeafwiseGrower>>(cfg, data, 40, true);
@@ -718,10 +679,7 @@ TEST_CASE("Resident MSE matches host-objective GPU (leafwise)", "[cuda][resident
 
 TEST_CASE("Resident leafwise matches the CPU leafwise grower", "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 67);
     auto const cfg  = leaf_cfg();
     // The contract the leaf plane registered under: tolerance-equal predictions
@@ -739,10 +697,7 @@ TEST_CASE("Resident leafwise matches the CPU leafwise grower", "[cuda][resident]
 TEST_CASE("Leafwise arming refuses a leaf budget the pool cannot hold",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const         data = make_regression(8192, 6, 71);
     std::vector<float> scores(data.n_rows, 0.0F);
 
@@ -779,10 +734,7 @@ TEST_CASE("Leafwise arming refuses a leaf budget the pool cannot hold",
 TEST_CASE("Resident leafwise matches host-objective GPU under Bernoulli sampling",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident MSE needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident MSE needs a usable CUDA device");
     auto const data       = make_regression(8192, 6, 73);
     Config     cfg        = leaf_cfg();
     cfg.sampler.subsample = 0.7F; // drop ~30% of rows per tree
@@ -816,10 +768,7 @@ TEMPLATE_TEST_CASE("ResidentRenewal: renewed leaves match the host on every plan
                    "[cuda][resident][invariant]", CudaDepthwiseGrower,
                    CudaObliviousGrower, CudaLeafwiseGrower)
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     bool const weighted = GENERATE(false, true);
     CAPTURE(weighted);
     auto const data = make_regression(8192, 6, 59, /*binary=*/false, weighted);
@@ -864,10 +813,7 @@ TEMPLATE_TEST_CASE("ResidentRenewal: a weighted fit renews leaves as the host do
                    "[cuda][resident][invariant]", CudaDepthwiseGrower,
                    CudaObliviousGrower, CudaLeafwiseGrower)
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 61, /*binary=*/false, /*weighted=*/true);
     Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
     cfg.objective.huber_delta    = 0.5F;
@@ -920,10 +866,7 @@ TEMPLATE_TEST_CASE("ResidentRenewal: unit weights renew as no weights",
                    "[cuda][resident]", CudaDepthwiseGrower, CudaObliviousGrower,
                    CudaLeafwiseGrower)
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const plain = make_regression(8192, 6, 67);
     auto const ones  = with_weights(plain, std::vector<float>(plain.n_rows, 1.0F));
     Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
@@ -940,10 +883,7 @@ TEMPLATE_TEST_CASE("ResidentRenewal: unit weights renew as no weights",
 TEST_CASE("ResidentRenewal: a leaf of zero-weight rows keeps the grower's value",
           "[cuda][resident][edge]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data                = make_quadrant(8192, 89, 0.0F);
     Config     cfg                 = reg_cfg();
     cfg.tree_config.max_depth      = 2;
@@ -974,10 +914,7 @@ TEST_CASE("ResidentRenewal: a leaf of zero-weight rows keeps the grower's value"
 TEST_CASE("ResidentRenewal: a leaf far lighter than the plane renews as the host does",
           "[cuda][resident][edge]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data                = make_quadrant(8192, 103, std::ldexp(1.0F, -100));
     Config     cfg                 = reg_cfg();
     cfg.tree_config.max_depth      = 2;
@@ -994,10 +931,7 @@ TEST_CASE("ResidentRenewal: a leaf far lighter than the plane renews as the host
 TEST_CASE("ResidentRenewal: a weighted renewal fit renews on the device",
           "[cuda][resident][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 83, /*binary=*/false, /*weighted=*/true);
     auto const cfg  = reg_cfg();
     // Every other weighted pin would also pass on a fit routed back to the
@@ -1018,10 +952,7 @@ TEMPLATE_TEST_CASE("ResidentRenewal: a weighted fit serializes to identical byte
                    "[cuda][resident]", CudaDepthwiseGrower, CudaObliviousGrower,
                    CudaLeafwiseGrower)
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data = make_regression(8192, 6, 97, /*binary=*/false, /*weighted=*/true);
     Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
     auto const same_twice = [&]<typename BoosterT>(char const *objective)
@@ -1038,10 +969,7 @@ TEMPLATE_TEST_CASE("ResidentRenewal: a weighted fit serializes to identical byte
 TEST_CASE("ResidentRenewal: a weighted K-target fit renews leaves as the host does",
           "[cuda][resident][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const         data = make_regression(8192, 6, 101, /*binary=*/false,
                                               /*weighted=*/true);
     constexpr size_t   k    = 2;
@@ -1078,10 +1006,7 @@ TEST_CASE("ResidentRenewal: a weighted K-target fit renews leaves as the host do
 TEST_CASE("ResidentRenewal: a renewed leaf clamps into its monotone fence",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data                      = make_regression(8192, 6, 73);
     Config     cfg                       = reg_cfg();
     cfg.tree_config.monotone_constraints = {+1, 0, 0, 0, 0, 0};
@@ -1095,10 +1020,7 @@ TEST_CASE("ResidentRenewal: a renewed leaf clamps into its monotone fence",
 TEST_CASE("ResidentRenewal: an oblivious monotone fit stays on the host",
           "[cuda][resident]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident renewal needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident renewal needs a usable CUDA device");
     auto const data                      = make_regression(8192, 6, 79);
     Config     cfg                       = reg_cfg();
     cfg.tree_config.monotone_constraints = {+1, 0, 0, 0, 0, 0};
@@ -1114,10 +1036,7 @@ TEST_CASE("ResidentRenewal: an oblivious monotone fit stays on the host",
 TEST_CASE("Resident labels follow the Dataset, not the shared ingest plane",
           "[cuda][resident][ingest]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident label keying needs a usable CUDA device");
-    }
+    test::skip_without_cuda("resident label keying needs a usable CUDA device");
     auto const data  = make_regression(8192, 6, 23);
     auto       plane = cuda_ingest(data.built.batch, data.built.mappers);
     REQUIRE(plane != nullptr);
@@ -1203,10 +1122,7 @@ double r2_over(std::vector<float> const &pred, std::vector<float> const &y,
 TEST_CASE("Resident MSE matches host-objective GPU on a contiguous view",
           "[cuda][resident][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident views need a usable CUDA device");
-    }
+    test::skip_without_cuda("resident views need a usable CUDA device");
     auto const            data = make_regression(8192, 6, 29);
     auto const            cfg  = reg_cfg();
     std::vector<row_id_t> ids(4096);
@@ -1228,10 +1144,7 @@ TEST_CASE("Resident MSE matches host-objective GPU on a contiguous view",
 TEST_CASE("Resident MSE matches host-objective GPU on a scattered view",
           "[cuda][resident][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident views need a usable CUDA device");
-    }
+    test::skip_without_cuda("resident views need a usable CUDA device");
     auto const            data = make_regression(8192, 6, 31);
     auto const            cfg  = reg_cfg();
     std::vector<row_id_t> ids;
@@ -1255,10 +1168,7 @@ TEST_CASE("Resident MSE matches host-objective GPU on a scattered view",
 TEST_CASE("A resident view leaves the scores of rows outside it alone",
           "[cuda][resident][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("resident views need a usable CUDA device");
-    }
+    test::skip_without_cuda("resident views need a usable CUDA device");
     auto const            data = make_regression(8192, 6, 37);
     auto const            cfg  = reg_cfg();
     std::vector<row_id_t> ids(4096);
@@ -1287,10 +1197,7 @@ TEMPLATE_TEST_CASE("Resident: a one-leaf tree on a view matches the host path",
                    "[cuda][resident][view][edge]", CudaDepthwiseGrower,
                    CudaObliviousGrower, CudaLeafwiseGrower)
 {
-    if (!cuda_available())
-    {
-        SKIP("resident views need a usable CUDA device");
-    }
+    test::skip_without_cuda("resident views need a usable CUDA device");
     auto const data           = make_regression(4096, 6, 71);
     Config     cfg            = leaf_cfg();
     cfg.tree_config.max_depth = 0;
@@ -1333,10 +1240,7 @@ void require_same_bins(Dataset const &a, Dataset const &b)
 
 TEST_CASE("A device plane gathers a column selection itself", "[cuda][ingest][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("the device column gather needs a usable CUDA device");
-    }
+    test::skip_without_cuda("the device column gather needs a usable CUDA device");
     auto const data  = make_regression(4096, 10, 43);
     auto       plane = cuda_ingest(data.built.batch, data.built.mappers);
     REQUIRE(plane != nullptr);
@@ -1351,10 +1255,7 @@ TEST_CASE("A device plane gathers a column selection itself", "[cuda][ingest][vi
 
 TEST_CASE("A device column gather fills a tail tile", "[cuda][ingest][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("the device column gather needs a usable CUDA device");
-    }
+    test::skip_without_cuda("the device column gather needs a usable CUDA device");
     auto const data  = make_regression(4096, 10, 47);
     auto       plane = cuda_ingest(data.built.batch, data.built.mappers);
     REQUIRE(plane != nullptr);
@@ -1369,10 +1270,7 @@ TEST_CASE("A device column gather fills a tail tile", "[cuda][ingest][view]")
 
 TEST_CASE("A device column gather follows the view's rows", "[cuda][ingest][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("the device column gather needs a usable CUDA device");
-    }
+    test::skip_without_cuda("the device column gather needs a usable CUDA device");
     auto const data  = make_regression(4096, 10, 53);
     auto       plane = cuda_ingest(data.built.batch, data.built.mappers);
     REQUIRE(plane != nullptr);
@@ -1402,10 +1300,7 @@ TEST_CASE("A device column gather follows the view's rows", "[cuda][ingest][view
 TEST_CASE("CudaGrowers: three fits of one dataset serialize to identical bytes",
           "[cuda][resident][invariant]")
 {
-    if (!cuda_available())
-    {
-        SKIP("bit reproducibility needs a usable CUDA device");
-    }
+    test::skip_without_cuda("bit reproducibility needs a usable CUDA device");
     auto const data = make_regression(16384, 8, 23);
     SECTION("depthwise")
     {
