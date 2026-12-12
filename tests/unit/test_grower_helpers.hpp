@@ -100,6 +100,16 @@ inline detail::ColumnBatch random_batch(size_t n, size_t nf, uint32_t seed)
     return batch;
 }
 
+// Skips the running test case on a host or build with no usable CUDA
+// device, under the reason the case gives.
+inline void skip_without_cuda(char const *reason)
+{
+    if (!cuda_available())
+    {
+        SKIP(reason);
+    }
+}
+
 // Skips the running test case when the grower under test needs a CUDA
 // device this host (or build) doesn't have. No-op for CPU growers, so
 // TEMPLATE_LIST cases over the full registry stay unconditional.
@@ -107,10 +117,7 @@ template <typename GrowerT> void skip_without_cuda()
 {
     if constexpr (std::same_as<typename GrowerT::Engine, CudaHistogramEngine>)
     {
-        if (!cuda_available())
-        {
-            SKIP("cuda grower needs a usable CUDA device");
-        }
+        skip_without_cuda("cuda grower needs a usable CUDA device");
     }
 }
 

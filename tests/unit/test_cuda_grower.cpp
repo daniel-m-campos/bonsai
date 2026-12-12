@@ -143,10 +143,7 @@ test::ScenarioInputs random_scenario()
 
 TEST_CASE("CudaDepthwiseGrower predictions match DepthwiseGrower", "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -173,10 +170,7 @@ TEST_CASE("CudaDepthwiseGrower predictions match DepthwiseGrower", "[cuda][growe
 // and the device mse loss to match the host objective over the same scores.
 template <typename GrowerT> void check_device_eval_parity(uint8_t max_depth)
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -239,10 +233,7 @@ TEST_CASE("CudaObliviousGrower device eval walk matches the host binned walk",
 TEST_CASE("CudaDepthwiseGrower device eval walk honors a row view",
           "[cuda][grower][eval][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -350,10 +341,7 @@ test::ScenarioInputs wide_scenario()
 
 TEST_CASE("CudaDepthwiseGrower matches CPU across bin tiles", "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = wide_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -376,10 +364,7 @@ TEST_CASE("CudaDepthwiseGrower matches CPU across bin tiles", "[cuda][grower]")
 
 TEST_CASE("CudaDepthwiseGrower matches CPU under feature subsampling", "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // The bin plane groups every feature into tiles, so a tree that selects a
     // subset walks the same tiles and skips lanes through the slot map. Both
     // growers draw the same features from the same seed.
@@ -407,10 +392,7 @@ TEST_CASE("CudaDepthwiseGrower matches CPU under feature subsampling", "[cuda][g
 
 TEST_CASE("CudaObliviousGrower predictions match ObliviousGrower", "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -437,10 +419,7 @@ TEST_CASE("CudaObliviousGrower survives frontiers wider than one node chunk",
     // The device level-find processes the frontier in 32-node chunks; depth 7
     // on 4096 rows exercises multi-chunk levels (64+ nodes) that the register
     // -tiled first implementation silently truncated.
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -469,10 +448,7 @@ TEST_CASE("CudaObliviousGrower survives frontiers wider than one node chunk",
 TEST_CASE("CudaObliviousGrower: an infeasible node scores its parent, not a veto",
           "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -522,10 +498,7 @@ void require_l1_parity(TreeConfig const &cfg)
 TEST_CASE("CudaGrowers: lambda_l1 matches the host on every plane",
           "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     TreeConfig cfg;
     cfg.max_depth        = 5;
     cfg.max_leaves       = 31;
@@ -635,10 +608,7 @@ void require_screen_matches_on_every_plane(TreeConfig const &cfg, float grad_sca
 TEST_CASE("CudaGrowers: the finder screen picks the exhaustive split",
           "[cuda][grower][fit][invariant]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     TreeConfig cfg;
     cfg.max_depth        = 6;
     cfg.max_leaves       = 63;
@@ -676,10 +646,7 @@ TEST_CASE("CudaGrowers: the finder screen picks the exhaustive split",
 
 TEST_CASE("CudaLeafwiseGrower predictions match LeafwiseGrower", "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -710,10 +677,7 @@ TEST_CASE("CudaLeafwiseGrower predictions match LeafwiseGrower", "[cuda][grower]
 TEST_CASE("CudaLeafwiseGrower matches CPU under a leaf budget with no depth cap",
           "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // The shape where leaf-wise growth structurally differs from depth-wise:
     // the budget, not the depth, is what stops it, so the tree grows ragged
     // and the slot pool is sized off max_leaves.
@@ -736,10 +700,7 @@ TEST_CASE("CudaLeafwiseGrower matches CPU under a leaf budget with no depth cap"
 
 TEST_CASE("CudaLeafwiseGrower honors the depth cap", "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // The cap is the host grower's, not the plane's: with the leaf budget off,
     // depth alone must stop growth (LightGBM's CUDA learner ignores it; ours
     // cannot, or the two leafwise growers would disagree by construction).
@@ -764,10 +725,7 @@ TEST_CASE("CudaLeafwiseGrower honors the depth cap", "[cuda][grower][fit]")
 TEST_CASE("CudaLeafwiseGrower matches CPU with constraints on the leaf plane",
           "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // Both constraint families ride the same staging the level find uses, but
     // here a find covers two nodes, not a level: the per-node bounds box and
     // the interaction mask must be indexed by node, the histogram by slot.
@@ -792,10 +750,7 @@ TEST_CASE("CudaLeafwiseGrower matches CPU with constraints on the leaf plane",
 TEST_CASE("CudaLeafwiseGrower handles consecutive trees and datasets",
           "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // The slot pool is per tree: it zeroes once and its slot counter restarts
     // at the root, so a second grow that reuses the same buffer must not read
     // the first tree's cells.
@@ -827,10 +782,7 @@ TEST_CASE("CudaLeafwiseGrower handles consecutive trees and datasets",
 TEST_CASE("CudaLeafwiseGrower matches CPU on a deep unconstrained tree",
           "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // Deep, small-node growth: the shape where a split's partition can empty
     // one child (subtraction noise scores a degenerate cut, decision 50) and
     // the round must demote back to a leaf without spending a pool slot. It
@@ -854,10 +806,7 @@ TEST_CASE("CudaLeafwiseGrower matches CPU on a deep unconstrained tree",
 
 TEST_CASE("CudaLeafwiseGrower refuses an oversized leaf budget", "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // A leaf budget whose slot pool no device can hold. The tree is refused
     // where the pool is sized, naming the budget: the alternative, training it
     // on the host plane, is a silent 10x that reads as a working fit.
@@ -877,10 +826,7 @@ TEST_CASE("CudaLeafwiseGrower refuses an oversized leaf budget", "[cuda][grower]
 TEST_CASE("CudaDepthwiseGrower handles consecutive trees and datasets",
           "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // One engine instance across two grows on one dataset, then a switch
     // to a second dataset — exercises the upload cache in begin_tree.
     auto scenario_a = random_scenario();
@@ -906,10 +852,7 @@ TEST_CASE("CudaDepthwiseGrower handles consecutive trees and datasets",
 TEST_CASE("CudaDepthwiseGrower matches CPU across every histogram plane",
           "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // 65536 rows puts the root past one 32768-row chunk, depth 8 leaves nodes
     // under the 512-row small-kernel threshold, and max_bin selects the plane:
     // 256 bins tile eight features per block in u8 cells, 512 bins overflow
@@ -963,10 +906,7 @@ TEST_CASE("CudaDepthwiseGrower matches CPU across every histogram plane",
 TEST_CASE("CudaDepthwiseGrower matches CPU past the 48KiB shared-memory budget",
           "[cuda][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // ~4095 bins per feature: over the static 48KiB budget (3072 bins), so
     // this exercises the dynamic shared-memory opt-in. A device that does not
     // grant an opt-in this wide refuses the fit instead (see the max_bin case
@@ -1016,10 +956,7 @@ TEST_CASE("CudaDepthwiseGrower matches CPU past the 48KiB shared-memory budget",
 TEST_CASE("A max_bin past the shared-memory ceiling is refused",
           "[cuda][grower][invariant]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // ~16k bins per feature: 2*16384*8B = 256KiB of shared memory, past every
     // device's opt-in ceiling. begin_root refuses the tree and names the
     // limit; the host fallback this replaced trained a wrong model once
@@ -1077,10 +1014,7 @@ TEST_CASE("A max_bin past the shared-memory ceiling is refused",
 TEST_CASE("cuda_ingest bins bit-identically to the host fill",
           "[cuda][ingest][invariant]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     std::mt19937                          rng(11);
     std::uniform_real_distribution<float> value(0.0F, 1.0F);
     size_t const                          n = 4096;
@@ -1171,10 +1105,7 @@ TEST_CASE("cuda_ingest bins bit-identically to the host fill",
 TEST_CASE("cuda_ingest bins identically across more chunks than slots",
           "[cuda][ingest][invariant]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     size_t const n_rows  = size_t{1} << 22;
     size_t const n_feats = 16;
     uint32_t     state   = 7;
@@ -1246,10 +1177,7 @@ TEST_CASE("cuda_ingest bins identically across more chunks than slots",
 TEST_CASE("CudaDepthwiseGrower trains identically on a device-binned dataset",
           "[cuda][ingest][grower]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &host_ds  = scenario.built.ds;
     auto        plane    = cuda_ingest(scenario.built.batch, scenario.built.mappers);
@@ -1296,10 +1224,7 @@ TEST_CASE("CudaDepthwiseGrower trains identically on a device-binned dataset",
 TEST_CASE("CudaDepthwiseGrower: monotone +1 forces non-decreasing predictions",
           "[cuda][grower][monotone]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto scenario                                               = monotone_scenario();
     auto &[built, rows, grad, hess, unconstrained, constrained] = scenario;
     auto const predict_curve = curve_at_groups<DenseTree>;
@@ -1331,10 +1256,7 @@ TEST_CASE("CudaDepthwiseGrower: monotone +1 forces non-decreasing predictions",
 TEST_CASE("CudaDepthwiseGrower: interaction constraints keep groups on separate paths",
           "[cuda][grower][interaction]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
     auto const &ds       = scenario.built.ds;
 
@@ -1384,10 +1306,7 @@ TEST_CASE("CudaDepthwiseGrower: interaction constraints keep groups on separate 
 TEST_CASE("CudaGrowers: a tied gain goes to the lower feature on every plane",
           "[cuda][grower][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     size_t const n = 4096;
     GrowDraw     draw(11, n, {"a", "b", "a_copy", "b_copy"});
     auto &[rng, value, gradient, batch, grad, hess] = draw;
@@ -1483,10 +1402,7 @@ TEST_CASE("CudaObliviousGrower rejects constraints at construction",
 TEST_CASE("CudaObliviousGrower: monotone +1 forces non-decreasing predictions",
           "[cuda][grower][monotone]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     // The device half of INVARIANT levelwise-monotone-holds. The projection
     // runs on the host leaf table in both planes, so the constrained device
     // tree must equal the constrained CPU tree leaf for leaf, not merely

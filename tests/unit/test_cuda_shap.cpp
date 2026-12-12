@@ -276,10 +276,7 @@ TEST_CASE("a densified levelwise model carries dead slots nothing can reach",
 
 TEST_CASE("cuda_pred_contribs matches the host binned walk", "[cuda][shap]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device TreeSHAP needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device TreeSHAP needs a usable CUDA device");
     SECTION("paths of at most 8 elements")
     {
         check_parity(2048, 5, 5, "K=8");
@@ -297,10 +294,7 @@ TEST_CASE("cuda_pred_contribs matches the host binned walk", "[cuda][shap]")
 TEST_CASE("cuda_pred_contribs matches the host binned walk for a levelwise model",
           "[cuda][shap][oblivious]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device TreeSHAP needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device TreeSHAP needs a usable CUDA device");
     // Densification mints a perfect tree, so these fixtures reach the kernel
     // carrying paths to leaves no row can route to (the case above pins why).
     // The host divides by a zero cover fraction and guards those branches off;
@@ -319,10 +313,7 @@ TEST_CASE("cuda_pred_contribs matches the host binned walk for a levelwise model
 
 TEST_CASE("cuda_pred_contribs declines a plane of the wrong shape", "[cuda][shap]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device TreeSHAP needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device TreeSHAP needs a usable CUDA device");
     auto const batch   = shap_batch(512, 5);
     auto const mappers = BinMappers::fit(batch, BinMapperConfig{});
     auto const plane   = cuda_ingest(batch, mappers);
@@ -343,10 +334,7 @@ TEST_CASE("cuda_pred_contribs declines a plane of the wrong shape", "[cuda][shap
 
 TEST_CASE("cuda_pred_contribs walks a row view of the plane", "[cuda][shap][view]")
 {
-    if (!cuda_available())
-    {
-        SKIP("device TreeSHAP needs a usable CUDA device");
-    }
+    test::skip_without_cuda("device TreeSHAP needs a usable CUDA device");
     size_t const n_feats = 5;
     auto const   batch   = shap_batch(2048, n_feats);
     auto const   mappers = BinMappers::fit(batch, BinMapperConfig{});
@@ -422,10 +410,7 @@ TEST_CASE("the device shap plan declines without a device", "[shap]")
 
 TEST_CASE("the device shap plan declines a model with no covers", "[cuda][shap]")
 {
-    if (!cuda_available())
-    {
-        SKIP("the cover check runs after the device check");
-    }
+    test::skip_without_cuda("the cover check runs after the device check");
     std::vector<BinMapper> one;
     one.push_back(BinMapper::from_cuts({0.5F, 1.0F}));
     auto const mappers = BinMappers::from_mappers(std::move(one), {"a"});

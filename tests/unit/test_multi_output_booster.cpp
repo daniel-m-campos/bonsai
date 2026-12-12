@@ -176,10 +176,7 @@ TEST_CASE("MultiOutputBooster: a K-target fit matches K single-target fits bit f
 TEST_CASE("MultiOutputBooster: a K-target fit on a CUDA grower matches K device fits",
           "[cuda][booster][multi_target][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto const grower    = GENERATE(as<std::string_view>{}, "cuda_depthwise",
                                     "cuda_levelwise", "cuda_leafwise");
     auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber");
@@ -190,10 +187,7 @@ TEST_CASE("MultiOutputBooster: a K-target fit on a CUDA grower matches K device 
 TEST_CASE("MultiOutputBooster: a K-target resident fit matches K resident fits",
           "[cuda][resident][booster][multi_target][fit]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto const grower    = GENERATE(as<std::string_view>{}, "cuda_depthwise",
                                     "cuda_levelwise", "cuda_leafwise");
     auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber", "quantile");
@@ -239,10 +233,7 @@ TEST_CASE("MultiOutputBooster: a K-target model hands the device one plan per ta
 TEST_CASE("MultiOutputBooster: a K-target validation round runs on the device",
           "[cuda][booster][multi_target][eval]")
 {
-    if (!cuda_available())
-    {
-        SKIP("no usable CUDA device");
-    }
+    test::skip_without_cuda("no usable CUDA device");
     auto const grower    = GENERATE(as<std::string_view>{}, "cuda_depthwise",
                                     "cuda_levelwise", "cuda_leafwise");
     auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber", "quantile");
