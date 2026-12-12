@@ -141,27 +141,40 @@ test::ScenarioInputs random_scenario()
             .rows  = test::iota_rows(n)};
 }
 
+// Every host-against-device parity case asserts the same contract:
+// tolerance-equal predictions, never tree equality.
+void require_values_match(std::vector<float> const &cpu, std::vector<float> const &gpu)
+{
+    REQUIRE(cpu.size() == gpu.size());
+    for (size_t r = 0; r < cpu.size(); ++r)
+    {
+        REQUIRE_THAT(gpu[r], Catch::Matchers::WithinAbs(cpu[r], 1e-4));
+    }
+}
+
+// Grows one tree per grower on every row of the scenario and requires the
+// device grower's values to match the host grower's.
+template <class CpuGrower, class GpuGrower>
+void require_device_matches_host(test::ScenarioInputs const &scenario,
+                                 TreeConfig const           &cfg)
+{
+    auto const &ds = scenario.built.ds;
+    CpuGrower   cpu_grower(cfg);
+    GpuGrower   gpu_grower(cfg);
+    auto        cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
+    auto        gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
+    require_values_match(cpu.values, gpu.values);
+}
+
 TEST_CASE("CudaDepthwiseGrower predictions match DepthwiseGrower", "[cuda][grower]")
 {
     test::skip_without_cuda("no usable CUDA device");
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth        = 5;
     cfg.min_data_in_leaf = 4;
 
-    DepthwiseGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaDepthwiseGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_device_matches_host<DepthwiseGrower<CpuHistogramEngine>,
+                                CudaDepthwiseGrower>(random_scenario(), cfg);
 }
 
 // Shared body for the device eval-plane parity cases: grow on the device,
@@ -342,24 +355,12 @@ test::ScenarioInputs wide_scenario()
 TEST_CASE("CudaDepthwiseGrower matches CPU across bin tiles", "[cuda][grower]")
 {
     test::skip_without_cuda("no usable CUDA device");
-    auto        scenario = wide_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth        = 5;
     cfg.min_data_in_leaf = 4;
 
-    DepthwiseGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaDepthwiseGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_device_matches_host<DepthwiseGrower<CpuHistogramEngine>,
+                                CudaDepthwiseGrower>(wide_scenario(), cfg);
 }
 
 TEST_CASE("CudaDepthwiseGrower matches CPU under feature subsampling", "[cuda][grower]")
@@ -368,49 +369,25 @@ TEST_CASE("CudaDepthwiseGrower matches CPU under feature subsampling", "[cuda][g
     // The bin plane groups every feature into tiles, so a tree that selects a
     // subset walks the same tiles and skips lanes through the slot map. Both
     // growers draw the same features from the same seed.
-    auto        scenario = wide_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth        = 5;
     cfg.min_data_in_leaf = 4;
     cfg.feature_fraction = 0.5F;
     cfg.feature_seed     = 11;
 
-    DepthwiseGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaDepthwiseGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_device_matches_host<DepthwiseGrower<CpuHistogramEngine>,
+                                CudaDepthwiseGrower>(wide_scenario(), cfg);
 }
 
 TEST_CASE("CudaObliviousGrower predictions match ObliviousGrower", "[cuda][grower]")
 {
     test::skip_without_cuda("no usable CUDA device");
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth        = 5;
     cfg.min_data_in_leaf = 4;
 
-    ObliviousGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaObliviousGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_device_matches_host<ObliviousGrower<CpuHistogramEngine>,
+                                CudaObliviousGrower>(random_scenario(), cfg);
 }
 
 TEST_CASE("CudaObliviousGrower survives frontiers wider than one node chunk",
@@ -420,24 +397,12 @@ TEST_CASE("CudaObliviousGrower survives frontiers wider than one node chunk",
     // on 4096 rows exercises multi-chunk levels (64+ nodes) that the register
     // -tiled first implementation silently truncated.
     test::skip_without_cuda("no usable CUDA device");
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth        = 7;
     cfg.min_data_in_leaf = 1;
 
-    ObliviousGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaObliviousGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_device_matches_host<ObliviousGrower<CpuHistogramEngine>,
+                                CudaObliviousGrower>(random_scenario(), cfg);
 }
 
 // The device port of invariants: infeasible-node-scores-its-parent. The
@@ -449,51 +414,16 @@ TEST_CASE("CudaObliviousGrower: an infeasible node scores its parent, not a veto
           "[cuda][grower]")
 {
     test::skip_without_cuda("no usable CUDA device");
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth        = 7;
     cfg.min_data_in_leaf = 1;
     cfg.min_child_hess   = 6.0; // deep children fall under this, going infeasible
 
-    ObliviousGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaObliviousGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_device_matches_host<ObliviousGrower<CpuHistogramEngine>,
+                                CudaObliviousGrower>(random_scenario(), cfg);
 }
 
 // ---- The leaf plane (docs/invariants.md) ------------------
-
-// Every leafwise parity case asserts the same contract as the level plane's:
-// tolerance-equal predictions, never tree equality.
-void require_values_match(std::vector<float> const &cpu, std::vector<float> const &gpu)
-{
-    REQUIRE(cpu.size() == gpu.size());
-    for (size_t r = 0; r < cpu.size(); ++r)
-    {
-        REQUIRE_THAT(gpu[r], Catch::Matchers::WithinAbs(cpu[r], 1e-4));
-    }
-}
-
-template <class CpuGrower, class GpuGrower>
-void require_l1_parity(TreeConfig const &cfg)
-{
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-    CpuGrower   cpu_grower(cfg);
-    GpuGrower   gpu_grower(cfg);
-    auto        cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto        gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    require_values_match(cpu.values, gpu.values);
-}
 
 TEST_CASE("CudaGrowers: lambda_l1 matches the host on every plane",
           "[cuda][grower][fit]")
@@ -507,17 +437,18 @@ TEST_CASE("CudaGrowers: lambda_l1 matches the host on every plane",
 
     SECTION("depthwise")
     {
-        require_l1_parity<DepthwiseGrower<CpuHistogramEngine>, CudaDepthwiseGrower>(
-            cfg);
+        require_device_matches_host<DepthwiseGrower<CpuHistogramEngine>,
+                                    CudaDepthwiseGrower>(random_scenario(), cfg);
     }
     SECTION("oblivious")
     {
-        require_l1_parity<ObliviousGrower<CpuHistogramEngine>, CudaObliviousGrower>(
-            cfg);
+        require_device_matches_host<ObliviousGrower<CpuHistogramEngine>,
+                                    CudaObliviousGrower>(random_scenario(), cfg);
     }
     SECTION("leafwise")
     {
-        require_l1_parity<LeafwiseGrower<CpuHistogramEngine>, CudaLeafwiseGrower>(cfg);
+        require_device_matches_host<LeafwiseGrower<CpuHistogramEngine>,
+                                    CudaLeafwiseGrower>(random_scenario(), cfg);
     }
 }
 
@@ -729,9 +660,6 @@ TEST_CASE("CudaLeafwiseGrower matches CPU with constraints on the leaf plane",
     // Both constraint families ride the same staging the level find uses, but
     // here a find covers two nodes, not a level: the per-node bounds box and
     // the interaction mask must be indexed by node, the histogram by slot.
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth               = 5;
     cfg.max_leaves              = 24;
@@ -739,12 +667,8 @@ TEST_CASE("CudaLeafwiseGrower matches CPU with constraints on the leaf plane",
     cfg.monotone_constraints    = {+1, 0, -1, 0};
     cfg.interaction_constraints = {"0,1", "2,3"};
 
-    LeafwiseGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaLeafwiseGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    require_values_match(cpu.values, gpu.values);
+    require_device_matches_host<LeafwiseGrower<CpuHistogramEngine>, CudaLeafwiseGrower>(
+        random_scenario(), cfg);
 }
 
 TEST_CASE("CudaLeafwiseGrower handles consecutive trees and datasets",
@@ -787,21 +711,14 @@ TEST_CASE("CudaLeafwiseGrower matches CPU on a deep unconstrained tree",
     // one child (subtraction noise scores a degenerate cut, decision 50) and
     // the round must demote back to a leaf without spending a pool slot. It
     // also drives every small child below the 512-row kernel cutoff.
-    auto        scenario = random_scenario();
-    auto const &ds       = scenario.built.ds;
-
     TreeConfig cfg;
     cfg.max_depth         = 8;
     cfg.max_leaves        = 64;
     cfg.min_data_in_leaf  = 4;
     cfg.min_gain_to_split = 0.0F;
 
-    LeafwiseGrower<CpuHistogramEngine> cpu_grower(cfg);
-    CudaLeafwiseGrower                 gpu_grower(cfg);
-
-    auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    require_values_match(cpu.values, gpu.values);
+    require_device_matches_host<LeafwiseGrower<CpuHistogramEngine>, CudaLeafwiseGrower>(
+        random_scenario(), cfg);
 }
 
 TEST_CASE("CudaLeafwiseGrower refuses an oversized leaf budget", "[cuda][grower][fit]")
@@ -896,11 +813,7 @@ TEST_CASE("CudaDepthwiseGrower matches CPU across every histogram plane",
     auto cpu  = cpu_grower.grow(ds, grad, hess, rows);
     auto gpu  = gpu_grower.grow(ds, grad, hess, rows);
 
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_values_match(cpu.values, gpu.values);
 }
 
 TEST_CASE("CudaDepthwiseGrower matches CPU past the 48KiB shared-memory budget",
@@ -939,11 +852,7 @@ TEST_CASE("CudaDepthwiseGrower matches CPU past the 48KiB shared-memory budget",
     auto cpu  = cpu_grower.grow(ds, grad, hess, rows);
     auto gpu  = gpu_grower.grow(ds, grad, hess, rows);
 
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_values_match(cpu.values, gpu.values);
 }
 
 // INVARIANT: device-oversized-tree-refuses-not-falls-back
@@ -1196,12 +1105,7 @@ TEST_CASE("CudaDepthwiseGrower trains identically on a device-binned dataset",
     // Bins are bit-identical (previous case), but two GPU fits differ in
     // float-atomic accumulation order run to run — the suite's standard
     // 1e-4 tolerance, same as the CPU-parity cases.
-    REQUIRE(host_out.values.size() == dev_out.values.size());
-    for (size_t r = 0; r < host_out.values.size(); ++r)
-    {
-        REQUIRE_THAT(dev_out.values[r],
-                     Catch::Matchers::WithinAbs(host_out.values[r], 1e-4));
-    }
+    require_values_match(host_out.values, dev_out.values);
 
     // Row subset: route_unsampled walks the tree via bin_at, forcing the
     // lazy host materialization from the plane.
@@ -1246,11 +1150,7 @@ TEST_CASE("CudaDepthwiseGrower: monotone +1 forces non-decreasing predictions",
     // CPU bound-propagation scheme, so predictions agree to the suite band.
     DepthwiseGrower<CpuHistogramEngine> cpu_grower(constrained);
     auto cpu = cpu_grower.grow(built.ds, grad, hess, rows);
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_values_match(cpu.values, gpu.values);
 }
 
 TEST_CASE("CudaDepthwiseGrower: interaction constraints keep groups on separate paths",
@@ -1291,11 +1191,7 @@ TEST_CASE("CudaDepthwiseGrower: interaction constraints keep groups on separate 
 
     DepthwiseGrower<CpuHistogramEngine> cpu_grower(cfg);
     auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_values_match(cpu.values, gpu.values);
 }
 
 // Two duplicated columns tie every candidate their originals win, so any
@@ -1472,10 +1368,6 @@ TEST_CASE("cuda_select_device: a second device trains when present", "[cuda][gro
     CudaDepthwiseGrower                 gpu_grower(cfg);
     auto cpu = cpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
     auto gpu = gpu_grower.grow(ds, scenario.grad, scenario.hess, scenario.rows);
-    REQUIRE(cpu.values.size() == gpu.values.size());
-    for (size_t r = 0; r < cpu.values.size(); ++r)
-    {
-        REQUIRE_THAT(gpu.values[r], Catch::Matchers::WithinAbs(cpu.values[r], 1e-4));
-    }
+    require_values_match(cpu.values, gpu.values);
     bonsai::cuda_select_device(0); // restore for subsequent [cuda] cases
 }
