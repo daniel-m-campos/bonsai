@@ -219,29 +219,28 @@ class FitPlace
 };
 
 // Runs f(i) for i in [0, n) on a team of `workers`, each worker at its
-// place while the caller's FitPlace is open. Iterations must be independent. Each index
-// is processed by exactly one thread, so per-index OUTPUTS are bit-identical at any
-// thread count; sites whose work DECOMPOSITION consults n_threads() (the fill plan)
-// key the model bits to the configured count, the fixed-N contract (invariants:
-// host-determinism). Dynamic scheduling keeps asymmetric cores (e.g. P/E) busy; the
-// chunk size scales with n so per-chunk overhead stays negligible for big loops
-// while small loops still spread one index per thread. A team of one runs the loop
-// inline, entering no region.
-template <typename F> void for_each_index_on(int workers, size_t n, F &&f)
+// place while the caller's FitPlace is open, `chunk` indices to a worker at
+// a time. Iterations must be independent. Each index is processed by exactly
+// one thread, so per-index OUTPUTS are bit-identical at any thread count;
+// sites whose work DECOMPOSITION consults n_threads() (the fill plan) key the
+// model bits to the configured count, the fixed-N contract (invariants:
+// host-determinism). Dynamic scheduling keeps asymmetric cores (e.g. P/E)
+// busy. A team of one runs the loop inline, entering no region. Pinned by
+// "Parallel: a loop in chunks visits every index once".
+// maybe_unused: chunk is read only by the pragma, which CUDA device
+// compilation passes drop even with OpenMP enabled host-side.
+template <typename F>
+void for_each_index_on(int workers, size_t n, [[maybe_unused]] size_t chunk, F &&f)
 {
 #ifdef BONSAI_USE_OPENMP
     int const nt = std::max(1, workers);
     if (nt > 1 && n > 1)
     {
-        // maybe_unused: referenced only by the pragma, which CUDA device
-        // compilation passes drop even with OpenMP enabled host-side.
-        [[maybe_unused]] auto const chunk = static_cast<int64_t>(
-            std::max<size_t>(1, n / (static_cast<size_t>(nt) * 4)));
         bool const placed = internal::fit_place_open();
 #pragma omp parallel num_threads(nt)
         {
             internal::take_place(omp_get_thread_num(), placed);
-#pragma omp for schedule(dynamic, chunk)
+#pragma omp for schedule(dynamic, static_cast<int64_t>(chunk))
             for (int64_t i = 0; i < static_cast<int64_t>(n); ++i)
             {
                 f(static_cast<size_t>(i));
@@ -254,6 +253,15 @@ template <typename F> void for_each_index_on(int workers, size_t n, F &&f)
     {
         f(i);
     }
+}
+
+// The same loop with a chunk that scales with n: a big loop pays little per
+// chunk and a small one still spreads one index per thread.
+template <typename F> void for_each_index_on(int workers, size_t n, F &&f)
+{
+    auto const team = static_cast<size_t>(std::max(1, workers));
+    for_each_index_on(workers, n, std::max<size_t>(1, n / (team * 4)),
+                      std::forward<F>(f));
 }
 
 // The same loop on the configured team. Sites that size a team to the work
