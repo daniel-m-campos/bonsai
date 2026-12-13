@@ -2828,6 +2828,8 @@ The floors come from the same machine. Without the first, a 500-row fit read 5% 
 
 *Status 2026-11-19: a Xeon 6952P and an EPYC 9575F host timed this change same-host, 2M x 32 renewal fits 19 to 46% shorter, and both read the shared gather ahead from 50,000 rows, so the gather floor fell to 65,536 (decision 177).*
 
+*Status 2026-12-12: the levelwise difference is attributed. The team took eight leaves at a time in leaf order, and one leaf held a quarter of the rows; the leaves now go out one at a time, the largest first (decision 178). The largest leaf is still selected by one thread.*
+
 ## 177. The shared leaf renewal holds on a Xeon and an EPYC host, and its gather is shared from 65,536 rows (adopted)
 
 **Decision.** The gather floor of decision 176 falls from 131,072 rows to 65,536 (`gather_team_min_rows` in `include/bonsai/booster.hpp`). The select floor stays at 16,384 rows. Nothing else in the renewal changes. The pins are the ones decision 176 names, and their 40,000 and 150,000 rows still sit on either side of the gather floor.
@@ -2921,3 +2923,56 @@ The 50,000 and 200,000 rows run the same code on both arms and read up to 1.7% a
 **Not covered.** The Xeon is metered by a CPU quota, not a cpuset: `nr_throttled` rose by 228 periods across the 16-minute run, of about 9,900, and both arms shared them. Whole-fit time under 50,000 rows has one x86 reading, the Xeon's. The Xeon is a 6952P under a container; no bare-metal host and no other Intel core has timed this. The levelwise renewal still keeps 0.58 to 0.59 s where the others keep 0.27 to 0.41 s, as in decision 176.
 
 **Reopener.** A host that reads the shared gather over the one-thread gather between 65,536 and 131,072 rows. An M2 reading of a gather floor at 50,000 rows that is flat, which would let the floor follow x86 down. Decision 176's reopeners stand.
+
+## 178. The leaf renewal takes its leaves one at a time, the largest first (adopted)
+
+**Decision.** `renew_leaves` in `include/bonsai/booster.hpp` hands the team the leaves that hold a residual one at a time, ordered by how many residuals each holds, the largest first (`LeafResiduals::leaves_by_size`). It used to hand out every leaf id in leaf order, eight at a time at depth 8. `for_each_index_on` in `include/bonsai/parallel.hpp` gains an overload that takes the chunk, and the three-argument form calls it with the `n / (4 * team)` it always computed, so no other loop changes. Each leaf is still renewed by one thread over its own residuals in row order, so the renewed values are the same bits as before and at any thread count. Pinned by "Booster: a renewal takes its occupied leaves largest first" and "Parallel: a loop in chunks visits every index once"; `leaf-renewal-holds-at-any-thread-count` holds the values. No model hash moves.
+
+**Why.** Decisions 176 and 177 left one row unexplained on three hosts: the levelwise renewal kept 0.58 to 0.60 s where depthwise and leafwise kept 0.27 to 0.41 s. Timers inside the renewal on an M2 (2M x 32, depth 8, 50 trees, eight threads, weighted MAE, a build that is not in the tree) split the bucket, in seconds over the fit:
+
+| grower | gather | select | write-back | sum | largest leaf's select | select summed over leaves | leaves holding rows | largest leaf's share of rows |
+|---|---|---|---|---|---|---|---|---|
+| depthwise | 0.070 | 0.235 | 0.045 | 0.35 | 0.076 | 1.254 | 248 | 5.4% |
+| levelwise | 0.070 | 0.470 | 0.045 | 0.59 | 0.283 | 1.147 | 24.5 | 25.9% |
+| leafwise | 0.076 | 0.285 | 0.045 | 0.41 | 0.226 | 1.255 | 31 | 19.0% |
+
+The parts sum to the fit profile's renewal bucket in every row. The three growers do the same total select work (1.15 to 1.26 s over the leaves), and the gather and the write-back do not differ, so the difference is how the select spreads. On this data the levelwise tree leaves most of its 256 leaf ids empty and one leaf holds a quarter of the rows. That leaf's select is 0.283 s on one thread, which no order can go under, and the select read 0.19 s over it: the loop gave a thread eight leaf ids at a time, so the thread that drew the largest leaf also drew its seven neighbours while the rest of the team ran out of work. Handing the leaves out one at a time, the largest first, was priced at the difference, 0.15 to 0.19 s of a 2.6 s fit, and the timed build with that order applied read the levelwise select at 0.322 s (0.296 s of it the largest leaf), depthwise at 0.178 s and leafwise at 0.258 s.
+
+**Measured.** One M2 (four performance and four efficiency cores), eight threads, main at d83777c8 against the branch, the two builds alternating and their order flipped each rep, one fit per process. 2M x 32, depth 8, 50 trees, weights uniform from 0.25 to 4 where weighted, fit seconds with the renewal bucket of the fit profile in parentheses, min over six reps:
+
+| objective | grower | weights | main | branch | delta |
+|---|---|---|---|---|---|
+| huber | levelwise | yes | 2.66 (0.70) | 2.43 (0.46) | -8.6% |
+| mae | levelwise | yes | 2.59 (0.60) | 2.43 (0.43) | -6.4% |
+| mae | levelwise | no | 2.24 (0.45) | 2.10 (0.31) | -6.2% |
+| quantile | levelwise | yes | 2.49 (0.55) | 2.35 (0.40) | -5.7% |
+| huber | depthwise | yes | 3.81 (0.38) | 3.75 (0.33) | -1.6% |
+| mae | depthwise | no | 3.27 (0.25) | 3.23 (0.22) | -1.1% |
+| quantile | leafwise | yes | 2.82 (0.39) | 2.80 (0.37) | -0.9% |
+| mae | depthwise | yes | 3.74 (0.35) | 3.73 (0.29) | -0.3% |
+| mae | leafwise | yes | 2.93 (0.39) | 2.92 (0.37) | -0.1% |
+| mse | depthwise | yes | 3.33 | 3.35 | +0.6% |
+| mse | levelwise | yes | 2.02 | 2.00 | -0.6% |
+
+Every pair predicts the same bytes on 200,000 rows. The two MSE fits run no renewal and go through the three-argument loop in every other phase: they bound what the new overload costs a loop that did not ask for it, and they read as the spread between reps does. Within an arm the six reps of a cell spread 15 to 45%, so a fit-time difference under about 2% is not resolved here; the renewal bucket fell in every renewal row. Smaller MAE depthwise fits, 16 columns, depth 6, min in milliseconds over five processes of ten fits each:
+
+| rows | trees | weights | main | branch | delta |
+|---|---|---|---|---|---|
+| 500 | 300 | no | 643 | 642 | -0.2% |
+| 500 | 300 | yes | 693 | 694 | +0.1% |
+| 5,000 | 300 | no | 785 | 791 | +0.8% |
+| 5,000 | 300 | yes | 812 | 809 | -0.4% |
+| 16,000 | 300 | no | 930 | 914 | -1.7% |
+| 16,000 | 300 | yes | 929 | 940 | +1.2% |
+| 20,000 | 300 | no | 901 | 911 | +1.1% |
+| 20,000 | 300 | yes | 912 | 904 | -0.9% |
+| 120,000 | 120 | no | 600 | 596 | -0.7% |
+| 120,000 | 120 | yes | 639 | 630 | -1.4% |
+
+The five reps of a cell spread 4 to 18% within an arm, and the deltas fall on both sides of zero. Under 16,384 rows the renewal runs on one thread, where the order changes nothing and costs one sort of at most 64 leaf ids a tree. Identity: the three host model hashes hold on the branch.
+
+**Rejected.** Sharing the largest leaf's select across the team, which is what the 0.30 s left in the levelwise select is: the unweighted select is an order statistic and would return the same value from any partition, but the weighted select sums weights in the order its partitions leave them, so a shared partition needs an order rule before it can return the same bits, and that is a change to the select, not to its schedule. Keeping leaf order and only shrinking the chunk to one: the largest leaf can then start last, behind a team already busy, where starting it first lets the small leaves fill in around it. Skipping the order when the renewal runs on one thread: the small fits read flat with it, and one path is less to keep right. A static split of the leaves by row count across threads: it fixes each thread's share before the run and leaves an efficiency core holding as much as a performance core.
+
+**Not covered.** Every number here is from one Apple machine; no x86 host has timed this change, and decision 177's hosts ran 16 threads, where the largest leaf is a larger share of the select than at eight. The difference between growers depends on the data: a single run of main on a target with 20 informative features read the levelwise renewal at 0.45 s against 0.44 s depthwise, with 202 leaves holding rows and the largest at 11%. The attribution table is one run per row from a build with timers in it. The builds timed in the tables differ from the commit by two names and its comments.
+
+**Reopener.** A same-pod reading on an x86 host that puts a renewal fit over main. A select that shares one leaf's partition and returns the same bits, which is the rest of the levelwise row and of any fit where one leaf holds most of the rows. Decision 176's third reopener stands: a K-target fit renews its K trees one after another.
