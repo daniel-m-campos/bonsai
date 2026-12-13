@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "bonsai/parallel.hpp"
 
+#include <atomic>
 #include <vector>
 
 using namespace bonsai; // NOLINT
@@ -12,6 +14,20 @@ TEST_CASE("auto thread count is capped", "[parallel]")
     int const n = parallel::n_threads();
     CHECK(n >= 1);
     CHECK(n <= parallel::auto_thread_cap);
+}
+
+TEST_CASE("Parallel: a loop in chunks visits every index once", "[parallel]")
+{
+    constexpr size_t              n_indices = 1'000;
+    auto const                    workers   = GENERATE(1, 2, 4);
+    auto const                    chunk = GENERATE(size_t{1}, size_t{7}, size_t{2'000});
+    std::vector<std::atomic<int>> visits(n_indices);
+    parallel::for_each_index_on(workers, n_indices, chunk,
+                                [&](size_t i) { ++visits[i]; });
+    for (auto const &count : visits)
+    {
+        REQUIRE(count.load() == 1);
+    }
 }
 
 // The parser is tested from strings; whether a fit on a quota-limited
