@@ -954,6 +954,19 @@ TEST_CASE("Booster: a shared gather keeps each leaf's residuals in row order",
     }
 }
 
+TEST_CASE("Booster: a renewal takes its occupied leaves largest first",
+          "[booster][renewal]")
+{
+    std::vector<node_id_t> const leaf_ids = {2, 0, 3, 2, 3, 2};
+    std::vector<float> const     labels(leaf_ids.size(), 1.0F);
+    std::vector<float> const     scores(leaf_ids.size(), 0.0F);
+    RowView const  view = RowView::encode(every_row(leaf_ids.size()), leaf_ids.size());
+    RowIndex const index{view};
+    auto const     residuals = detail::gather_residuals(
+        4, leaf_ids, detail::Residuals{.labels = labels, .scores = scores}, index, 1);
+    CHECK(residuals.leaves_by_size() == std::vector<size_t>{2, 3, 0});
+}
+
 template <typename Obj, typename G>
 using RenewingBooster = Booster<Obj, G, AllRowsSampler>;
 
