@@ -4,6 +4,10 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- **A MAE, Huber or Quantile fit on a host grower renews its largest leaf first.** The renewal handed the team eight leaves at a time in leaf order, so the thread that drew the largest leaf also drew its neighbours while the others ran out of work. The leaves that hold rows now go out one at a time, the largest first. On an M2, a 2M x 32 levelwise fit where one leaf holds a quarter of the rows reads 5.7 to 8.6% shorter; depthwise and leafwise fits read 0.1 to 1.6% shorter. The renewed values are the same bits, and no model hash moves (decision 178).
+
 ## [2.12.1] - 2026-11-19
 
 A patch release for one change: a MAE, Huber or Quantile fit on a host grower renews its leaves on every thread, where the renewal ran on one. Same-host against 2.12.0, a 2M x 32 fit reads 36 to 46% shorter on a Xeon 6952P at 16 threads, 19 to 30% on an EPYC 9575F and 19 to 24% on an M2 at eight (decisions 176 and 177). No model hash moves on the host or the device, so every standings axis keeps its last measurement, carried forward on that evidence under decision 175's rule for a patch release.
