@@ -2,7 +2,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <numeric>
-#include <utility>
 #include <vector>
 
 #include "bonsai/config/tree_config.hpp"
@@ -15,122 +14,44 @@
 using namespace bonsai;       // NOLINT
 using namespace bonsai::test; // NOLINT
 
-namespace
-{
-
-// 2 features, 8 rows in 2x2 quadrants (same layout as the depthwise depth=2
-// test). Root splits on f1; both children then have an equal-gain f0 split,
-// so a limited leaf budget exercises the tie-break.
-detail::ColumnBatch quadrant_batch()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.2F, 0.3F, 1.0F, 1.1F, 1.2F, 1.3F},
-                          {0.0F, 0.1F, 1.0F, 1.1F, 0.2F, 0.3F, 1.2F, 1.3F}},
-        .labels        = std::vector<float>(8, 0.0F),
-        .weights       = {},
-        .feature_names = {"a", "b"},
-    };
-}
-
-std::vector<float> quadrant_grad()
-{
-    return {-0.5F, -0.5F, +0.5F, +0.5F, -5.0F, -5.0F, +5.0F, +5.0F};
-}
-
-} // namespace
-
 TEST_CASE("LeafwiseGrower: separable yields one split, two leaves",
           "[grower][leafwise][smoke]")
 {
-    auto             in = separable_4row();
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 1,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 31};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 2);
-    CHECK(tree.params().depth == 1);
-
-    // Same leaf values as depthwise: -(-2)/(2+1) = +2/3 and -(+2)/(2+1) = -2/3.
-    float const left_pred  = predict_one(tree, std::vector<float>{0.0F});
-    float const right_pred = predict_one(tree, std::vector<float>{1.0F});
-    CHECK(left_pred == Catch::Approx(2.0F / 3.0F).epsilon(1e-5));
-    CHECK(right_pred == Catch::Approx(-2.0F / 3.0F).epsilon(1e-5));
+    auto const in = separable_4row();
+    check_separable_halves(grow_on<LeafwiseGrower<>>(config_of_depth(1, 31), in).tree);
 }
 
 TEST_CASE("LeafwiseGrower: max_leaves=1 returns single root leaf",
           "[grower][leafwise][edge]")
 {
-    auto             in = separable_4row();
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 6,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 1};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
+    auto const in = separable_4row();
     // Sum grad = 0, sum hess = 4 → leaf value = 0.
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == 0.0F);
+    check_single_leaf(grow_on<LeafwiseGrower<>>(config_of_depth(6, 1), in).tree, 0.0F);
 }
 
 TEST_CASE("LeafwiseGrower: max_depth=0 returns single-leaf tree",
           "[grower][leafwise][edge]")
 {
-    auto       in = two_value_pair();
+    auto const in = two_value_pair();
     TreeConfig cfg{
         .lambda_l2 = 1.0F, .max_depth = 0, .min_data_in_leaf = 0, .max_leaves = 31};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == 0.0F);
+    check_single_leaf(grow_on<LeafwiseGrower<>>(cfg, in).tree, 0.0F);
 }
 
 TEST_CASE("LeafwiseGrower: no positive-gain split yields single leaf",
           "[grower][leafwise][no_split]")
 {
-    auto             in = uniform_3row();
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 3,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 31};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
+    auto const in = uniform_3row();
     // Sum grad = 3, sum hess = 3 → leaf value = -3/(3+1) = -0.75.
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == -0.75F);
+    check_single_leaf(grow_on<LeafwiseGrower<>>(config_of_depth(3, 31), in).tree,
+                      -0.75F);
 }
 
 TEST_CASE("LeafwiseGrower: leaf budget stops growth at exactly max_leaves",
           "[grower][leafwise][budget]")
 {
-    auto               built = build(quadrant_batch());
-    auto               grad  = quadrant_grad();
-    std::vector<float> hess(8, 1.0F);
-    auto               rows = iota_rows(8);
-
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 6,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 3};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
+    auto const in   = quadrant_8row();
+    auto const tree = grow_on<LeafwiseGrower<>>(config_of_depth(6, 3), in).tree;
 
     CHECK(tree.params().n_leaves == 3);
     CHECK(tree.params().depth == 2);
@@ -152,27 +73,15 @@ TEST_CASE("LeafwiseGrower: leaf budget stops growth at exactly max_leaves",
 TEST_CASE("LeafwiseGrower: max_leaves=0 is unbounded (depth-capped only)",
           "[grower][leafwise][budget]")
 {
-    auto               built = build(quadrant_batch());
-    auto               grad  = quadrant_grad();
-    std::vector<float> hess(8, 1.0F);
-    auto               rows = iota_rows(8);
-
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 2,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 0};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
+    auto const       in   = quadrant_8row();
+    TreeConfig const cfg  = config_of_depth(2, 0);
+    auto const       tree = grow_on<LeafwiseGrower<>>(cfg, in).tree;
 
     // Fully grown to the depth cap: same 4 leaves as depthwise at depth 2.
     CHECK(tree.params().n_leaves == 4);
     CHECK(tree.params().depth == 2);
 
-    DepthwiseGrower<> dw{cfg};
-    auto [dw_tree, dw_values, dw_tree_lids, dw_tree_bounds] =
-        dw.grow(built.ds, grad, hess, rows);
+    auto const dw_tree = grow_on<DepthwiseGrower<>>(cfg, in).tree;
     for (auto const &pt :
          {std::vector<float>{0.0F, 0.0F}, {0.0F, 2.0F}, {2.0F, 0.0F}, {2.0F, 2.0F}})
     {
@@ -183,19 +92,8 @@ TEST_CASE("LeafwiseGrower: max_leaves=0 is unbounded (depth-capped only)",
 TEST_CASE("LeafwiseGrower: max_depth caps growth below the leaf budget",
           "[grower][leafwise][depth]")
 {
-    auto               built = build(quadrant_batch());
-    auto               grad  = quadrant_grad();
-    std::vector<float> hess(8, 1.0F);
-    auto               rows = iota_rows(8);
-
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 1,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 100};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
+    auto const in   = quadrant_8row();
+    auto const tree = grow_on<LeafwiseGrower<>>(config_of_depth(1, 100), in).tree;
 
     CHECK(tree.params().n_leaves == 2);
     CHECK(tree.params().depth == 1);
@@ -204,57 +102,20 @@ TEST_CASE("LeafwiseGrower: max_depth caps growth below the leaf budget",
 TEST_CASE("LeafwiseGrower: grows unbalanced tree when one side has no gain",
           "[grower][leafwise][asymmetric]")
 {
-    // Same layout as the depthwise asymmetric test: left half uniform grad
-    // (leaf), right half separable (two leaves at depth 2).
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.2F, 0.3F, 1.0F, 1.1F, 1.2F, 1.3F}},
-        .labels        = std::vector<float>(8, 0.0F),
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    auto               built = build(std::move(batch));
-    std::vector<float> grad{-5.0F, -5.0F, -5.0F, -5.0F, -1.0F, -1.0F, +1.0F, +1.0F};
-    std::vector<float> hess(8, 1.0F);
-    auto               rows = iota_rows(8);
-
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 3,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 0};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
-
-    CHECK(tree.params().n_leaves == 3);
-    CHECK(tree.params().depth == 2);
-
-    float const left_leaf = predict_one(tree, std::vector<float>{0.0F});
-    float const right_lo  = predict_one(tree, std::vector<float>{1.0F});
-    float const right_hi  = predict_one(tree, std::vector<float>{1.3F});
-    CHECK(left_leaf == Catch::Approx(4.0F).epsilon(1e-5));
-    CHECK(right_lo == Catch::Approx(2.0F / 3.0F).epsilon(1e-5));
-    CHECK(right_hi == Catch::Approx(-2.0F / 3.0F).epsilon(1e-5));
+    auto const in = half_uniform_8row();
+    check_half_uniform_leaves(
+        grow_on<LeafwiseGrower<>>(config_of_depth(3, 0), in).tree);
 }
 
 TEST_CASE("LeafwiseGrower: identical inputs grow identical trees",
           "[grower][leafwise][determinism]")
 {
-    auto               built = build(quadrant_batch());
-    auto               grad  = quadrant_grad();
-    std::vector<float> hess(8, 1.0F);
-    auto               rows = iota_rows(8);
-
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 4,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 3};
-    LeafwiseGrower<> grower{cfg};
+    auto const       in = quadrant_8row();
+    LeafwiseGrower<> grower{config_of_depth(4, 3)};
     auto [tree_a, values_a, tree_a_lids, tree_a_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
+        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
     auto [tree_b, values_b, tree_b_lids, tree_b_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
+        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
 
     REQUIRE(tree_a.nodes().size() == tree_b.nodes().size());
     for (size_t i = 0; i < tree_a.nodes().size(); ++i)
@@ -275,18 +136,7 @@ TEST_CASE("LeafwiseGrower: empty row_indices yields zero-valued single leaf",
 {
     auto in = uniform_3row();
     in.rows = {};
-    TreeConfig       cfg{.min_child_hess   = 0.0F,
-                         .lambda_l2        = 1.0F,
-                         .max_depth        = 3,
-                         .min_data_in_leaf = 0,
-                         .max_leaves       = 31};
-    LeafwiseGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == 0.0F);
+    check_single_leaf(grow_on<LeafwiseGrower<>>(config_of_depth(3, 31), in).tree, 0.0F);
 }
 
 namespace
@@ -335,11 +185,7 @@ TEST_CASE("LeafwiseGrower: a leaf budget that cannot bind grows the depthwise tr
     size_t const features_at_threshold = 1024;
     auto         in                    = regression(1024, features_at_threshold);
 
-    TreeConfig cfg{.min_child_hess   = 0.0F,
-                   .lambda_l2        = 1.0F,
-                   .max_depth        = 5,
-                   .min_data_in_leaf = 0,
-                   .max_leaves       = 32};
+    TreeConfig cfg = config_of_depth(5, 32);
     SECTION("plain") {}
     SECTION("unbounded budget")
     {
@@ -362,12 +208,8 @@ TEST_CASE("LeafwiseGrower: a leaf budget that cannot bind grows the depthwise tr
         cfg.feature_fraction = 0.5F;
     }
 
-    DepthwiseGrower<> depthwise{cfg};
-    LeafwiseGrower<>  leafwise{cfg};
-    auto [d_tree, d_values, d_lids, d_bounds] =
-        depthwise.grow(in.built.ds, in.grad, in.hess, in.rows);
-    auto [l_tree, l_values, l_lids, l_bounds] =
-        leafwise.grow(in.built.ds, in.grad, in.hess, in.rows);
+    auto const d_tree = grow_on<DepthwiseGrower<>>(cfg, in).tree;
+    auto const l_tree = grow_on<LeafwiseGrower<>>(cfg, in).tree;
 
     REQUIRE(d_tree.params().n_leaves > 4);
     CHECK(l_tree.params().n_leaves == d_tree.params().n_leaves);
@@ -412,18 +254,10 @@ TEST_CASE("LeafwiseGrower: a small node arena hands a budget that cannot bind to
 TEST_CASE("LeafwiseGrower: a budget one under 2^depth binds",
           "[grower][leafwise][edge]")
 {
-    auto              in = regression(4096, 6);
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 4,
-                          .min_data_in_leaf = 0,
-                          .max_leaves       = 15};
-    DepthwiseGrower<> depthwise{cfg};
-    LeafwiseGrower<>  leafwise{cfg};
-    auto [d_tree, d_values, d_lids, d_bounds] =
-        depthwise.grow(in.built.ds, in.grad, in.hess, in.rows);
-    auto [l_tree, l_values, l_lids, l_bounds] =
-        leafwise.grow(in.built.ds, in.grad, in.hess, in.rows);
+    auto const       in     = regression(4096, 6);
+    TreeConfig const cfg    = config_of_depth(4, 15);
+    auto const       d_tree = grow_on<DepthwiseGrower<>>(cfg, in).tree;
+    auto const       l_tree = grow_on<LeafwiseGrower<>>(cfg, in).tree;
     REQUIRE(d_tree.params().n_leaves == 16);
     CHECK(l_tree.params().n_leaves == 15);
 }
