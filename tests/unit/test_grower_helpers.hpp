@@ -3,6 +3,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <random>
@@ -10,11 +11,13 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "bonsai/bin_mappers.hpp"
 #include "bonsai/booster.hpp"
 #include "bonsai/config/bin_mapper_config.hpp"
+#include "bonsai/config/tree_config.hpp"
 #include "bonsai/cuda/grower.hpp"
 #include "bonsai/cuda/histogram_engine.hpp"
 #include "bonsai/dataset.hpp"
@@ -162,58 +165,152 @@ struct ScenarioInputs
     std::vector<row_id_t> rows;
 };
 
-// Single feature {0.0, 0.1, 0.9, 1.0}; grad {-1,-1,+1,+1} → a midpoint
-// split cleanly separates the two halves. Used by smoke / NaN / hess
-// / min-data tests in both grower test files.
-inline ScenarioInputs separable_4row()
+// A fit's inputs from raw columns and one gradient per row: labels of zero,
+// unit hessians, every row in play, and features named "a", "b", ... in order.
+inline ScenarioInputs scenario(std::vector<std::vector<float>> features,
+                               std::vector<float>              grad)
 {
+    size_t const        n = grad.size();
     detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = std::vector<float>(4, 0.0F),
+        .features      = std::move(features),
+        .labels        = std::vector<float>(n, 0.0F),
         .weights       = {},
-        .feature_names = {"a"},
+        .feature_names = {},
     };
+    for (size_t j = 0; j < batch.features.size(); ++j)
+    {
+        batch.feature_names.emplace_back(1, static_cast<char>('a' + j));
+    }
     return ScenarioInputs{
         .built = build(std::move(batch)),
-        .grad  = {-1.0F, -1.0F, +1.0F, +1.0F},
-        .hess  = std::vector<float>(4, 1.0F),
-        .rows  = iota_rows(4),
+        .grad  = std::move(grad),
+        .hess  = std::vector<float>(n, 1.0F),
+        .rows  = iota_rows(n),
     };
 }
 
-// Single feature {0.0, 0.5, 1.0}; grad uniform → no candidate cut has
-// positive gain. Used by no-split / empty-rows tests.
+// One feature, four rows: a midpoint split cleanly separates the two halves.
+inline ScenarioInputs separable_4row()
+{
+    return scenario({{0.0F, 0.1F, 0.9F, 1.0F}}, {-1.0F, -1.0F, +1.0F, +1.0F});
+}
+
+// One feature, three rows, a uniform gradient: no cut has positive gain.
 inline ScenarioInputs uniform_3row()
 {
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.5F, 1.0F}},
-        .labels        = std::vector<float>(3, 0.0F),
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    return ScenarioInputs{
-        .built = build(std::move(batch)),
-        .grad  = std::vector<float>(3, 1.0F),
-        .hess  = std::vector<float>(3, 1.0F),
-        .rows  = iota_rows(3),
-    };
+    return scenario({{0.0F, 0.5F, 1.0F}}, std::vector<float>(3, 1.0F));
 }
 
 // Two-row scaffold for max_depth=0 tests.
 inline ScenarioInputs two_value_pair()
 {
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 1.0F}},
-        .labels        = std::vector<float>(2, 0.0F),
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    return ScenarioInputs{
-        .built = build(std::move(batch)),
-        .grad  = {-1.0F, +1.0F},
-        .hess  = std::vector<float>(2, 1.0F),
-        .rows  = iota_rows(2),
-    };
+    return scenario({{0.0F, 1.0F}}, {-1.0F, +1.0F});
+}
+
+// Two features, eight rows, two rows per (f0, f1) quadrant: rows 0,1 are
+// (lo,lo), rows 2,3 (lo,hi), rows 4,5 (hi,lo), rows 6,7 (hi,hi). f1 wins the
+// root (sums of 11 either side, f0's contributions cancelling) and each f1
+// child then has an equal-gain f0 split, so a leaf budget meets the
+// tie-break. Every value is distinct so the binner gives each its own bin.
+inline ScenarioInputs quadrant_8row()
+{
+    return scenario({{0.0F, 0.1F, 0.2F, 0.3F, 1.0F, 1.1F, 1.2F, 1.3F},
+                     {0.0F, 0.1F, 1.0F, 1.1F, 0.2F, 0.3F, 1.2F, 1.3F}},
+                    {-0.5F, -0.5F, +0.5F, +0.5F, -5.0F, -5.0F, +5.0F, +5.0F});
+}
+
+// One feature in three groups of three rows whose gradients swing down then
+// up (-1, +2, -2), so the unconstrained tree is not monotone in the feature.
+inline ScenarioInputs thirds_9row()
+{
+    return scenario({{0.0F, 0.1F, 0.2F, 1.0F, 1.1F, 1.2F, 2.0F, 2.1F, 2.2F}},
+                    {-1.0F, -1.0F, -1.0F, +2.0F, +2.0F, +2.0F, -2.0F, -2.0F, -2.0F});
+}
+
+// One feature, eight rows. The root splits between rows 3 and 4. The left
+// half's gradient is uniform (-5), so no cut there has positive gain and it
+// stays a leaf; the right half (-1,-1,+1,+1) splits between rows 5 and 6.
+inline ScenarioInputs half_uniform_8row()
+{
+    return scenario({{0.0F, 0.1F, 0.2F, 0.3F, 1.0F, 1.1F, 1.2F, 1.3F}},
+                    {-5.0F, -5.0F, -5.0F, -5.0F, -1.0F, -1.0F, +1.0F, +1.0F});
+}
+
+// The config the small fixtures grow under: no hessian floor and no row
+// floor, so a few rows can split down to max_depth.
+inline TreeConfig config_of_depth(uint8_t  max_depth,
+                                  uint32_t max_leaves = TreeConfig{}.max_leaves)
+{
+    return TreeConfig{.min_child_hess   = 0.0F,
+                      .lambda_l2        = 1.0F,
+                      .max_depth        = max_depth,
+                      .min_data_in_leaf = 0,
+                      .max_leaves       = max_leaves};
+}
+
+template <typename GrowerT>
+auto grow_on(TreeConfig const &cfg, ScenarioInputs const &in)
+{
+    GrowerT grower{cfg};
+    return grower.grow(in.built.ds, in.grad, in.hess, in.rows);
+}
+
+// A root that never split: one leaf at depth 0, predicting `value`.
+template <typename TreeT> void check_single_leaf(TreeT const &tree, float value)
+{
+    CHECK(tree.params().n_leaves == 1);
+    CHECK(tree.params().depth == 0);
+    CHECK(predict_one(tree, std::vector<float>{0.5F}) == value);
+}
+
+// separable_4row split once at the midpoint. Left rows (grad -1) give
+// -(-2)/(2+1) = +2/3, right rows (grad +1) give -(+2)/(2+1) = -2/3.
+template <typename TreeT> void check_separable_halves(TreeT const &tree)
+{
+    CHECK(tree.params().n_leaves == 2);
+    CHECK(tree.params().depth == 1);
+    CHECK(predict_one(tree, std::vector<float>{0.0F}) ==
+          Catch::Approx(2.0F / 3.0F).epsilon(1e-5));
+    CHECK(predict_one(tree, std::vector<float>{1.0F}) ==
+          Catch::Approx(-2.0F / 3.0F).epsilon(1e-5));
+}
+
+// quadrant_8row grown to four leaves: one point per quadrant, each predicting
+// the sign opposite its quadrant's mean gradient.
+template <typename TreeT> void check_quadrant_signs(TreeT const &tree)
+{
+    CHECK(tree.params().n_leaves == 4);
+    CHECK(tree.params().depth == 2);
+    CHECK(predict_one(tree, std::vector<float>{0.0F, 0.0F}) > 0.0F);
+    CHECK(predict_one(tree, std::vector<float>{0.0F, 2.0F}) < 0.0F);
+    CHECK(predict_one(tree, std::vector<float>{2.0F, 0.0F}) > 0.0F);
+    CHECK(predict_one(tree, std::vector<float>{2.0F, 2.0F}) < 0.0F);
+}
+
+// half_uniform_8row grown to three leaves at depth 2. Left leaf: grad sum
+// -20, hess 4, lambda 1, so -(-20)/(4+1) = +4. Right leaves: rows {4,5}
+// grad -2, hess 2, so +2/3; rows {6,7} grad +2, so -2/3.
+template <typename TreeT> void check_half_uniform_leaves(TreeT const &tree)
+{
+    CHECK(tree.params().n_leaves == 3);
+    CHECK(tree.params().depth == 2);
+    CHECK(predict_one(tree, std::vector<float>{0.0F}) ==
+          Catch::Approx(4.0F).epsilon(1e-5));
+    CHECK(predict_one(tree, std::vector<float>{1.0F}) ==
+          Catch::Approx(2.0F / 3.0F).epsilon(1e-5));
+    CHECK(predict_one(tree, std::vector<float>{1.3F}) ==
+          Catch::Approx(-2.0F / 3.0F).epsilon(1e-5));
+}
+
+// A tree's predictions at one point in each third of thirds_9row's feature.
+template <typename TreeT> std::vector<float> thirds_curve(TreeT const &tree)
+{
+    std::vector<float> out;
+    for (float x : {0.0F, 1.05F, 2.1F})
+    {
+        out.push_back(predict_one(tree, std::vector<float>{x}));
+    }
+    return out;
 }
 
 } // namespace bonsai::test
