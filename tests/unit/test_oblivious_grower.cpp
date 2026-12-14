@@ -1,14 +1,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <cstddef>
 #include <limits>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include "bonsai/config/errors.hpp"
 #include "bonsai/config/tree_config.hpp"
-#include "bonsai/detail/column_batch.hpp"
 #include "bonsai/grower.hpp"
 #include "bonsai/types.hpp"
 #include "test_grower_helpers.hpp"
@@ -19,113 +17,39 @@ using namespace bonsai::test; // NOLINT
 TEST_CASE("ObliviousGrower: depth=1 separable yields one split, two leaves",
           "[grower][oblivious][smoke]")
 {
-    auto              in = separable_4row();
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 1,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 2);
-    CHECK(tree.params().depth == 1);
-
-    // Left rows (grad -1) → leaf value -(-2)/(2+1) = +2/3.
-    // Right rows (grad +1) → leaf value -(+2)/(2+1) = -2/3.
-    float const left_pred  = predict_one(tree, std::vector<float>{0.0F});
-    float const right_pred = predict_one(tree, std::vector<float>{1.0F});
-    CHECK(left_pred == Catch::Approx(2.0F / 3.0F).epsilon(1e-5));
-    CHECK(right_pred == Catch::Approx(-2.0F / 3.0F).epsilon(1e-5));
+    auto const in = separable_4row();
+    check_separable_halves(grow_on<ObliviousGrower<>>(config_of_depth(1), in).tree);
 }
 
 TEST_CASE("ObliviousGrower: depth=2 separable yields four leaves with correct routing",
           "[grower][oblivious][depth]")
 {
-    // 2 features, 8 rows arranged so each (f0_low/high, f1_low/high) quadrant
-    // has 2 rows. Distinct feature values per row so the binner gives each
-    // value its own bin (avoids quantile collapse for tiny datasets).
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.2F, 0.3F, 1.0F, 1.1F, 1.2F, 1.3F},
-                          {0.0F, 0.1F, 1.0F, 1.1F, 0.2F, 0.3F, 1.2F, 1.3F}},
-        .labels        = std::vector<float>(8, 0.0F),
-        .weights       = {},
-        .feature_names = {"a", "b"},
-    };
-    auto               built = build(std::move(batch));
-    std::vector<float> grad{-0.5F, -0.5F, +0.5F, +0.5F, -5.0F, -5.0F, +5.0F, +5.0F};
-    std::vector<float> hess(8, 1.0F);
-    auto               rows = iota_rows(8);
-
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 2,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(built.ds, grad, hess, rows);
-
-    CHECK(tree.params().n_leaves == 4);
-    CHECK(tree.params().depth == 2);
-
-    float const p_lolo =
-        predict_one(tree, std::vector<float>{0.0F, 0.0F}); // grad <0 → +
-    float const p_lohi =
-        predict_one(tree, std::vector<float>{0.0F, 2.0F}); // grad >0 → -
-    float const p_hilo =
-        predict_one(tree, std::vector<float>{2.0F, 0.0F}); // grad <0 → +
-    float const p_hihi =
-        predict_one(tree, std::vector<float>{2.0F, 2.0F}); // grad >0 → -
-    CHECK(p_lolo > 0.0F);
-    CHECK(p_lohi < 0.0F);
-    CHECK(p_hilo > 0.0F);
-    CHECK(p_hihi < 0.0F);
+    auto const in = quadrant_8row();
+    check_quadrant_signs(grow_on<ObliviousGrower<>>(config_of_depth(2), in).tree);
 }
 
 TEST_CASE("ObliviousGrower: max_depth=0 returns single-leaf tree",
           "[grower][oblivious][edge]")
 {
-    auto              in = two_value_pair();
-    TreeConfig        cfg{.lambda_l2 = 1.0F, .max_depth = 0, .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
+    auto const in = two_value_pair();
+    TreeConfig cfg{.lambda_l2 = 1.0F, .max_depth = 0, .min_data_in_leaf = 0};
     // Sum grad = 0, sum hess = 2 → leaf value = -0/(2+1) = 0.
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == 0.0F);
+    check_single_leaf(grow_on<ObliviousGrower<>>(cfg, in).tree, 0.0F);
 }
 
 TEST_CASE("ObliviousGrower: no positive-gain split yields single leaf",
           "[grower][oblivious][no_split]")
 {
-    auto              in = uniform_3row();
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 3,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
+    auto const in = uniform_3row();
     // Sum grad = 3, sum hess = 3 → leaf value = -3/(3+1) = -0.75.
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == -0.75F);
+    check_single_leaf(grow_on<ObliviousGrower<>>(config_of_depth(3), in).tree, -0.75F);
 }
 
 TEST_CASE("ObliviousGrower: NaN predict routes via default_left",
           "[grower][oblivious][missing]")
 {
-    auto              in = separable_4row();
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 1,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
+    auto const in   = separable_4row();
+    auto const tree = grow_on<ObliviousGrower<>>(config_of_depth(1), in).tree;
 
     float const nan_pred =
         predict_one(tree, std::vector<float>{std::numeric_limits<float>::quiet_NaN()});
@@ -136,37 +60,19 @@ TEST_CASE("ObliviousGrower: NaN predict routes via default_left",
 TEST_CASE("ObliviousGrower: min_child_hess starves all splits → single leaf",
           "[grower][oblivious][min_child_hess]")
 {
-    auto              in = separable_4row();
-    TreeConfig        cfg{.min_child_hess   = 3.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 2,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
+    auto const in          = separable_4row();
+    TreeConfig starved     = config_of_depth(2);
+    starved.min_child_hess = 3.0F;
     // Sum grad = 0, sum hess = 4 → leaf value = -0/(4+1) = 0.
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == 0.0F);
+    check_single_leaf(grow_on<ObliviousGrower<>>(starved, in).tree, 0.0F);
 }
 
 TEST_CASE("ObliviousGrower: empty row_indices yields zero-valued single leaf",
           "[grower][oblivious][edge]")
 {
     auto in = uniform_3row();
-    in.rows = {}; // empty
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 3,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
-
-    CHECK(tree.params().n_leaves == 1);
-    CHECK(tree.params().depth == 0);
-    CHECK(predict_one(tree, std::vector<float>{0.5F}) == 0.0F);
+    in.rows = {};
+    check_single_leaf(grow_on<ObliviousGrower<>>(config_of_depth(3), in).tree, 0.0F);
 }
 
 TEST_CASE("ObliviousGrower: level with no gain stops growth before max_depth",
@@ -176,14 +82,8 @@ TEST_CASE("ObliviousGrower: level with no gain stops growth before max_depth",
     // halves; within each child, grads are uniform so no further split has
     // positive gain. With max_depth=3, an oblivious grower must stop at
     // depth=1 (all-or-nothing) — n_leaves stays at 2, not 4 or 8.
-    auto              in = separable_4row();
-    TreeConfig        cfg{.min_child_hess   = 0.0F,
-                          .lambda_l2        = 1.0F,
-                          .max_depth        = 3,
-                          .min_data_in_leaf = 0};
-    ObliviousGrower<> grower{cfg};
-    auto [tree, train_leaf_values, tree_lids, tree_bounds] =
-        grower.grow(in.built.ds, in.grad, in.hess, in.rows);
+    auto const in   = separable_4row();
+    auto const tree = grow_on<ObliviousGrower<>>(config_of_depth(3), in).tree;
 
     CHECK(tree.params().depth == 1);
     CHECK(tree.params().n_leaves == 2);
@@ -229,47 +129,17 @@ TEST_CASE("ObliviousGrower: rejects constraints it cannot honour at construction
 TEST_CASE("ObliviousGrower: monotone +1 forces non-decreasing predictions",
           "[grower][oblivious][monotone][invariant]")
 {
-    // Same gradients as the depthwise case: group means swing down then up,
-    // so the unconstrained tree is genuinely non-monotone in the feature.
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.2F, 1.0F, 1.1F, 1.2F, 2.0F, 2.1F, 2.2F}},
-        .labels        = std::vector<float>(9, 0.0F),
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    auto               built = build(std::move(batch));
-    std::vector<float> grad{-1.0F, -1.0F, -1.0F, +2.0F, +2.0F,
-                            +2.0F, -2.0F, -2.0F, -2.0F};
-    std::vector<float> hess(9, 1.0F);
-    auto               rows = iota_rows(9);
-
-    TreeConfig unconstrained{.min_child_hess   = 0.0F,
-                             .lambda_l2        = 1.0F,
-                             .max_depth        = 3,
-                             .min_data_in_leaf = 0};
-    TreeConfig constrained           = unconstrained;
+    auto const       in              = thirds_9row();
+    TreeConfig const unconstrained   = config_of_depth(3);
+    TreeConfig       constrained     = unconstrained;
     constrained.monotone_constraints = {+1};
 
-    auto curve_of = [&](ObliviousTree const &tree)
-    {
-        std::vector<float> out;
-        for (float x : {0.0F, 1.05F, 2.1F})
-        {
-            out.push_back(predict_one(tree, std::vector<float>{x}));
-        }
-        return out;
-    };
-
-    ObliviousGrower<> free_grower{unconstrained};
-    auto [free_tree, free_values, free_lids, free_bounds] =
-        free_grower.grow(built.ds, grad, hess, rows);
-    auto const free_curve = curve_of(free_tree);
+    auto const free_tree  = grow_on<ObliviousGrower<>>(unconstrained, in).tree;
+    auto const free_curve = thirds_curve(free_tree);
     CHECK((free_curve[1] < free_curve[0] || free_curve[2] < free_curve[1]));
 
-    ObliviousGrower<> mono_grower{constrained};
-    auto [mono_tree, mono_values, mono_lids, mono_bounds] =
-        mono_grower.grow(built.ds, grad, hess, rows);
-    auto const curve = curve_of(mono_tree);
+    auto const mono_tree = grow_on<ObliviousGrower<>>(constrained, in).tree;
+    auto const curve     = thirds_curve(mono_tree);
     CHECK(curve[0] <= curve[1]);
     CHECK(curve[1] <= curve[2]);
 
@@ -289,32 +159,11 @@ TEST_CASE("ObliviousGrower: monotone +1 forces non-decreasing predictions",
 TEST_CASE("ObliviousGrower: monotone -1 forces non-increasing predictions",
           "[grower][oblivious][monotone]")
 {
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.2F, 1.0F, 1.1F, 1.2F, 2.0F, 2.1F, 2.2F}},
-        .labels        = std::vector<float>(9, 0.0F),
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    auto               built = build(std::move(batch));
-    std::vector<float> grad{-1.0F, -1.0F, -1.0F, +2.0F, +2.0F,
-                            +2.0F, -2.0F, -2.0F, -2.0F};
-    std::vector<float> hess(9, 1.0F);
-    auto               rows = iota_rows(9);
-
-    TreeConfig cfg{.min_child_hess   = 0.0F,
-                   .lambda_l2        = 1.0F,
-                   .max_depth        = 3,
-                   .min_data_in_leaf = 0};
+    auto const in            = thirds_9row();
+    TreeConfig cfg           = config_of_depth(3);
     cfg.monotone_constraints = {-1};
 
-    ObliviousGrower<> grower{cfg};
-    auto [tree, values, lids, bounds] = grower.grow(built.ds, grad, hess, rows);
-
-    float previous = predict_one(tree, std::vector<float>{0.0F});
-    for (float x : {1.05F, 2.1F})
-    {
-        float const next = predict_one(tree, std::vector<float>{x});
-        CHECK(next <= previous);
-        previous = next;
-    }
+    auto const curve = thirds_curve(grow_on<ObliviousGrower<>>(cfg, in).tree);
+    CHECK(curve[1] <= curve[0]);
+    CHECK(curve[2] <= curve[1]);
 }
