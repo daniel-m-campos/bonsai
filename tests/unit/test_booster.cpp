@@ -964,7 +964,8 @@ TEST_CASE("Booster: a renewal takes its occupied leaves largest first",
     RowIndex const index{view};
     auto const     residuals = detail::gather_residuals(
         4, leaf_ids, detail::Residuals{.labels = labels, .scores = scores}, index, 1);
-    CHECK(residuals.leaves_by_size() == std::vector<size_t>{2, 3, 0});
+    CHECK(residuals.leaves_with_residuals_largest_first() ==
+          std::vector<size_t>{2, 3, 0});
 }
 
 template <typename Obj, typename G>

@@ -656,8 +656,7 @@ template <typename Value> struct LeafResiduals
         return {values.get() + begin[leaf], begin[leaf + 1] - begin[leaf]};
     }
 
-    // The leaves that hold a residual, the one with the most first.
-    std::vector<size_t> leaves_by_size() const
+    std::vector<size_t> leaves_with_residuals_largest_first() const
     {
         std::vector<size_t> leaves;
         for (size_t leaf = 0; leaf + 1 < begin.size(); ++leaf)
@@ -740,8 +739,7 @@ gather_residuals(size_t n_leaves, std::vector<node_id_t> const &leaf_ids,
 // no weight adds no residual, and a leaf holding only such rows keeps the
 // grower's value. Each leaf is renewed by one thread over its residuals in
 // row order, so the values are the same at any thread count (invariants:
-// leaf-renewal-holds-at-any-thread-count). The team takes the leaves one at
-// a time, the largest first.
+// leaf-renewal-holds-at-any-thread-count).
 template <typename Tree, typename Obj, typename Sample>
 void renew_leaves(Obj const &objective, Tree &tree,
                   std::vector<node_id_t> const  &leaf_ids,
@@ -756,7 +754,7 @@ void renew_leaves(Obj const &objective, Tree &tree,
         gather_residuals(n_leaves, leaf_ids, residual_of, rows,
                          rows.size() < gather_team_min_rows ? 1 : team);
     std::vector<float> renewed(n_leaves, 0.0F);
-    auto const         leaves = residuals.leaves_by_size();
+    auto const         leaves = residuals.leaves_with_residuals_largest_first();
     parallel::for_each_index_on(team, leaves.size(), 1,
                                 [&](size_t at)
                                 {
