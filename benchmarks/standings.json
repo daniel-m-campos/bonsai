@@ -84,56 +84,34 @@
     }
   },
   "cpu-tall": {
-    "file": "cpu-tall-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
+    "file": "cpu-tall-2026-12.jsonl",
+    "sha": "8a00306ad34c325d2ace62406dee651671420018",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-10",
+    "date": "2026-12-18",
     "plane": "cpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.12.2",
     "as_of_decision": 170,
-    "hash_set": "ca7a16aa725d8650",
+    "hash_set": "ffbe84b5e0a20f11",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
     },
-    "ab": "ab-cpu-2.11.0.jsonl",
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which only a MAE, Huber or Quantile fit runs, and this axis fits none of them; the host model hashes are equal at 06acc2fd and 78a02129 on all three growers, and 21 models across seven objectives are byte-equal",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "depthwise",
-        "before": "f798c1010c459ccc",
-        "after": "f798c1010c459ccc"
-      }
-    }
+    "ab": "ab-cpu-2.11.0.jsonl"
   },
   "cpu-wide": {
-    "file": "cpu-wide-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
+    "file": "cpu-wide-2026-12.jsonl",
+    "sha": "8a00306ad34c325d2ace62406dee651671420018",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-10",
+    "date": "2026-12-18",
     "plane": "cpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.12.2",
     "as_of_decision": 104,
-    "hash_set": "ca7a16aa725d8650",
+    "hash_set": "ffbe84b5e0a20f11",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which only a MAE, Huber or Quantile fit runs, and this axis fits none of them; the host model hashes are equal at 06acc2fd and 78a02129 on all three growers, and 21 models across seven objectives are byte-equal",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "depthwise",
-        "before": "f798c1010c459ccc",
-        "after": "f798c1010c459ccc"
-      }
     }
   },
   "gpu-early-stop": {

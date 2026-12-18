@@ -14,9 +14,9 @@ Fit totals (ingest plus train) at the tall cell of each plane, bold to the faste
 
 | grower | GPU (gpu-tall) | CPU (cpu-tall) |
 |---|---|---|
-| depthwise | **bonsai 3.8s** vs XGBoost 20.9s | **bonsai 10.1s** vs XGBoost 13.2s |
-| leafwise | **bonsai 4.2s** vs LightGBM 31.6s | **bonsai 10.2s** vs LightGBM 17.6s |
-| levelwise | **bonsai 5.4s** vs CatBoost 18.3s | **bonsai 9.7s** vs CatBoost 13.3s |
+| depthwise | **bonsai 3.8s** vs XGBoost 20.9s | **bonsai 8.4s** vs XGBoost 18.9s |
+| leafwise | **bonsai 4.2s** vs LightGBM 31.6s | **bonsai 9.4s** vs LightGBM 20.2s |
+| levelwise | **bonsai 5.4s** vs CatBoost 18.3s | **bonsai 8.2s** vs CatBoost 14.1s |
 
 ## Depthwise against XGBoost
 
@@ -37,10 +37,10 @@ The two columns are one call taken apart. bonsai's fused `train(X, y)` form fits
 
 | scenario | arm | ingest_s | train_s | peak RSS | test r2 |
 |---|---|--:|--:|--:|--:|
-| cpu-tall (2M x 128) | bonsai depthwise | 1.5s (tie) | **8.6s** | **2.0GB (+0.9)** | 0.877 (tie) |
-| cpu-tall (2M x 128) | XGBoost | 1.9s (tie) | 11.3s | 2.3GB (+1.1) | 0.877 (tie) |
-| cpu-wide (16k x 16384) | bonsai depthwise | **2.2s** | **38.0s** | **7.5GB (+6.4)** | 0.761 (tie) |
-| cpu-wide (16k x 16384) | XGBoost | 4.1s | 191.5s | 20.2GB (+19.1) | 0.761 (tie) |
+| cpu-tall (2M x 128) | bonsai depthwise | **1.2s** | **7.2s** | **2.0GB (+0.8)** | 0.877 (tie) |
+| cpu-tall (2M x 128) | XGBoost | 3.1s | 15.8s | 2.3GB (+1.1) | 0.877 (tie) |
+| cpu-wide (16k x 16384) | bonsai depthwise | **1.6s** | **30.5s** | **7.6GB (+6.4)** | 0.761 (tie) |
+| cpu-wide (16k x 16384) | XGBoost | 5.8s | 181.3s | 20.6GB (+19.4) | 0.761 (tie) |
 
 ## Leafwise against LightGBM
 
@@ -59,10 +59,10 @@ The two columns are one call taken apart. bonsai's fused `train(X, y)` form fits
 
 | scenario | arm | ingest_s | train_s | peak RSS | test r2 |
 |---|---|--:|--:|--:|--:|
-| cpu-tall (2M x 128) | bonsai leafwise | **1.4s** | **8.8s** | **2.0GB (+0.8)** | 0.877 (tie) |
-| cpu-tall (2M x 128) | LightGBM | 2.9s | 14.7s | 2.1GB (+0.9) | 0.878 (tie) |
-| cpu-wide (16k x 16384) | bonsai leafwise | **2.1s** | **30.3s** | **5.8GB (+4.7)** | 0.761 |
-| cpu-wide (16k x 16384) | LightGBM | 15.1s | 72.4s | 19.6GB (+18.4) | **0.762** |
+| cpu-tall (2M x 128) | bonsai leafwise | **1.2s** | **8.2s** | 2.0GB (+0.8) (tie) | 0.877 (tie) |
+| cpu-tall (2M x 128) | LightGBM | 3.2s | 17.1s | 2.0GB (+0.8) (tie) | 0.878 (tie) |
+| cpu-wide (16k x 16384) | bonsai leafwise | **1.6s** | **22.6s** | **5.8GB (+4.7)** | 0.761 |
+| cpu-wide (16k x 16384) | LightGBM | 14.3s | 75.0s | 19.5GB (+18.3) | **0.762** |
 
 ## Levelwise against CatBoost
 
@@ -81,12 +81,12 @@ The two columns are one call taken apart. bonsai's fused `train(X, y)` form fits
 
 | scenario | arm | ingest_s | train_s | peak RSS | test r2 |
 |---|---|--:|--:|--:|--:|
-| cpu-tall (2M x 128) | bonsai levelwise | 1.5s | **8.2s** | **2.0GB (+0.9)** | **0.877** |
-| cpu-tall (2M x 128) | CatBoost | **0.3s** | 13.0s | 4.1GB (+2.9) | 0.875 |
-| cpu-wide (16k x 16384) | bonsai levelwise | 2.2s | **45.2s** | **7.7GB (+6.5)** | **0.858** |
-| cpu-wide (16k x 16384) | CatBoost | **0.6s** | 117.3s | 18.6GB (+17.4) | 0.830 |
+| cpu-tall (2M x 128) | bonsai levelwise | 1.2s | **7.0s** | **2.0GB (+0.8)** | **0.877** |
+| cpu-tall (2M x 128) | CatBoost | **0.4s** | 13.7s | 4.2GB (+3.0) | 0.875 |
+| cpu-wide (16k x 16384) | bonsai levelwise | 1.6s | **39.6s** | **7.8GB (+6.6)** | **0.858** |
+| cpu-wide (16k x 16384) | CatBoost | **0.3s** | 99.6s | 18.6GB (+17.4) | 0.830 |
 
-*Source: [`gpu-tall-2026-11.jsonl`](../../../benchmarks/results/gpu-tall-2026-11.jsonl), [`gpu-wide-2026-11.jsonl`](../../../benchmarks/results/gpu-wide-2026-11.jsonl), [`gpu-extreme-2026-11.jsonl`](../../../benchmarks/results/gpu-extreme-2026-11.jsonl), [`cpu-tall-2026-11.jsonl`](../../../benchmarks/results/cpu-tall-2026-11.jsonl), [`cpu-wide-2026-11.jsonl`](../../../benchmarks/results/cpu-wide-2026-11.jsonl), [`gpu-early-stop-2026-11.jsonl`](../../../benchmarks/results/gpu-early-stop-2026-11.jsonl). As-run under the redesigned scenario matrix (decision 104), best of the session's repeats per arm. Each plane runs on one pod, so the arms compare within a plane and not across the two. The GPU plane is measured at `14a888e0e8c25353a547b0d8c0c0f7deddf2fefa` and `b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b` (2026-11-10 and 2026-11-16, pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition). The CPU plane is measured at `b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b` (2026-11-10, pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition).*
+*Source: [`gpu-tall-2026-11.jsonl`](../../../benchmarks/results/gpu-tall-2026-11.jsonl), [`gpu-wide-2026-11.jsonl`](../../../benchmarks/results/gpu-wide-2026-11.jsonl), [`gpu-extreme-2026-11.jsonl`](../../../benchmarks/results/gpu-extreme-2026-11.jsonl), [`cpu-tall-2026-12.jsonl`](../../../benchmarks/results/cpu-tall-2026-12.jsonl), [`cpu-wide-2026-12.jsonl`](../../../benchmarks/results/cpu-wide-2026-12.jsonl), [`gpu-early-stop-2026-11.jsonl`](../../../benchmarks/results/gpu-early-stop-2026-11.jsonl). As-run under the redesigned scenario matrix (decision 104), best of the session's repeats per arm. Each plane runs on one pod, so the arms compare within a plane and not across the two. The GPU plane is measured at `14a888e0e8c25353a547b0d8c0c0f7deddf2fefa` and `b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b` (2026-11-10 and 2026-11-16, pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition). The CPU plane is measured at `8a00306ad34c325d2ace62406dee651671420018` (2026-12-18, pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition).*
 
 ## Early stopping
 
