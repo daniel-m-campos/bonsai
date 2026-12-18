@@ -66,7 +66,7 @@ The scalar scan's cost was not arithmetic volume but dependency. Per cell it did
 
 The SSE2 draft lost for a reason worth remembering. SSE2 has no blend instruction. The compiler emulates every select as three operations (and, and-not, or) per 2-lane register, so an 8-lane select costs twelve instructions. The lane kernel then issued more micro-ops per cell than the scalar scan, and under SMT, where two threads share one core's execution units, the scalar scan's idle latency was being filled by its sibling thread anyway. So the SSE2 lane version matched the scalar scan on one thread and ran 15% slower with 12 threads, where threads share cores. The lesson: SIMD pays when the vector instructions exist natively; emulated ones can cost more than the scalar code they replace.
 
-**Runtime dispatch.** Because the wheel must still run on a pre-2013 CPU, the build contains two paths, the AVX2 lane kernel and the older scalar scan, and the program checks the CPU once and picks one:
+**Runtime dispatch.** Because the wheel must still run on a pre-2013 CPU, the build contains the AVX2 lane kernel and the older scalar scan (and a third path, described below), and the program checks the CPU once and picks one:
 
 ```cpp
 #ifdef __x86_64__
@@ -96,6 +96,8 @@ inline bool lanes_available()
 ```
 
 On x86-64 this asks the CPU once (it executes the `cpuid` instruction behind the scenes), and `scan_features` builds lane groups only when the answer is yes; otherwise the old scalar scan runs. On arm64 the function returns true without asking, because NEON is part of the baseline. Executing an AVX2 instruction on an x86-64 CPU without it is an illegal-instruction crash, so the check is not optional.
+
+**The same kernel at full width.** Under `target("avx2")` an eight-lane value is two 256-bit registers, so the kernel issues every add, compare, blend and divide twice. The node finder carries a second kernel, `scan_lanes_avx512`, around the same `scan_lanes_body` with a wider `target` attribute: one 512-bit instruction per operation, and the compares write mask registers (`k1` to `k7`) where AVX2 builds a whole vector of ones and zeros. In the object file it holds half the divide instructions of its AVX2 twin. `avx512_lanes_available` picks it once per lane group, on a CPU that reports `avx512vbmi2`. The kernel does not use that instruction set; it first shipped in Ice Lake and Zen 4, so the test leaves the earlier AVX-512 Xeons, which published accounts have lowering their clock under 512-bit arithmetic, on the AVX2 kernel. Same pod, the 16,384-feature depthwise find fell from 2.01 to 1.52 s on a Xeon 6952P and from 1.85 to 1.15 s on an EPYC 9575F, with the same bits ([decision 179](../../decisions.md#179-the-node-finder-scans-its-lanes-in-avx-512-on-a-host-from-ice-lake-or-zen-4-onward-adopted)). The level finder stays on AVX2: its gain was smaller and its fit could not be told from a loss.
 
 **The ABI mismatch.** CI caught this one. The ABI (the calling convention that fixes where each argument lives) would pass an 8-wide double by value in a 512-bit register, which the generic x86-64 baseline lacks. Clang refuses with `-Wpsabi` because two source files built for different CPUs would disagree on where the argument is. Pass it by reference instead; after inlining that costs nothing.
 
