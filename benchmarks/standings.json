@@ -9,7 +9,7 @@
     "refreshed_for": "2.11.0",
     "as_of_decision": 170,
     "companion": "parity-2026-11.jsonl",
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -18,8 +18,8 @@
     "ab": "ab-gpu-2.11.0.jsonl",
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -37,7 +37,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 104,
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -45,8 +45,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -64,7 +64,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 104,
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -72,8 +72,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -144,7 +144,7 @@
     "plane": "gpu",
     "refreshed_for": "2.12.0",
     "as_of_decision": 104,
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -152,8 +152,8 @@
     },
     "carried_forward": {
       "measured_at": "14a888e0e8c25353a547b0d8c0c0f7deddf2fefa",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -171,7 +171,7 @@
     "refreshed_for": "2.11.0",
     "as_of_decision": 92,
     "sha_partial": true,
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -179,8 +179,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which only a MAE, Huber or Quantile fit runs, and this axis fits none of them; the host model hashes are equal at 06acc2fd and 78a02129 on all three growers, and 21 models across seven objectives are byte-equal",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64, where a split is the same bits at either width; this axis reports the quality of the models and none of the three changes a model: the host model hashes are equal at 78a02129 and 8a00306a on all three growers on an M2, a Xeon 6952P and an EPYC 9575F running the AVX-512 kernel print the same three, and 21 models across seven objectives are byte-equal",
       "evidence": {
         "kind": "model-hash",
         "grower": "depthwise",
@@ -197,7 +197,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 129,
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -205,8 +205,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -224,7 +224,7 @@
     "plane": "gpu",
     "as_of_decision": 130,
     "refreshed_for": "2.11.0",
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -232,8 +232,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -244,11 +244,11 @@
     }
   },
   "code": {
-    "file": "code-metrics-2026-11.jsonl",
-    "sha": "78a0212966665cfeffdc0beb16999f6e93512a43",
+    "file": "code-metrics-2026-12.jsonl",
+    "sha": "8a00306ad34c325d2ace62406dee651671420018",
     "host": null,
     "date": null,
-    "refreshed_for": "2.12.1",
+    "refreshed_for": "2.12.2",
     "as_of_decision": 92,
     "sha_partial": true
   },
@@ -260,7 +260,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 108,
-    "hash_set": "61101333427fb9e7",
+    "hash_set": "16441ed09c915c6a",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -268,8 +268,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "78a02129",
-      "reason": "the two source changes since 2.12.0 share the host leaf renewal across threads and place the row floor of its gather, which a device fit reaches only for an oblivious tree under a monotone constraint and this axis does not run; an unweighted device fit is byte-identical at 14a888e0 and at the tree of 78a02129 on all three device growers, three runs each",
+      "stamped_at": "8a00306a",
+      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
