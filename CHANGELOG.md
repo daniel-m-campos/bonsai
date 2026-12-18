@@ -4,10 +4,14 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [2.12.2] - 2026-12-18
+
+A patch release for two host changes. The node split finder runs in AVX-512 on an x86-64 host from Ice Lake or Zen 4 onward: same pod against the build before it, a 16,384 x 16,384 fit reads 7.4% shorter depthwise on a Xeon 6952P, 10.8% on an EPYC 9575F and 8.3% on an EPYC 9554, with leafwise 3.6 to 7.1% shorter (decisions 179 and 180). A MAE, Huber or Quantile fit on a host grower renews its largest leaf first, and a 2M x 32 levelwise fit reads 3.9 to 9.7% shorter across three hosts (decision 178). No model hash moves on the host or the device. The cpu-tall and cpu-wide standings are measured again for this release, because their depthwise and leafwise cells run the changed finder; the other axes keep their last measurement, carried forward under decision 175's rule for a patch release (decision 180).
+
 ### Changed
 
 - **A MAE, Huber or Quantile fit on a host grower renews its largest leaf first.** The renewal handed the team eight leaves at a time in leaf order, so the thread that drew the largest leaf also drew its neighbours while the others ran out of work. The leaves that hold rows now go out one at a time, the largest first. A 2M x 32 levelwise fit where one leaf holds a quarter of the rows reads 5.7 to 8.6% shorter on an M2, 4.5 to 9.7% on a Xeon 6952P and 3.9 to 6.0% on an EPYC 4565P; depthwise and leafwise fits read between 5.2% shorter and 0.3% longer across the three hosts. The renewed values are the same bits, and no model hash moves (decision 178).
-- **The node split finder runs in AVX-512 on an x86-64 host from Ice Lake or Zen 4 onward.** The finder scores eight features side by side, and under AVX2 each of its eight-wide values is two registers, so every operation ran twice. A second kernel compiled for AVX-512 now runs on a host whose processor reports `avx512vbmi2`; older AVX-512 Xeons, AVX2 hosts and arm64 run what they ran. Same pod against main at 16 threads, a 16,384 x 16,384 fit reads 7.4% shorter depthwise and 3.6% leafwise on a Xeon 6952P and 10.8% and 7.1% on an EPYC 9575F, with the find itself 24 to 38% shorter; the levelwise grower's finder is not changed. A split is the same bits at either width, so no model hash moves (decision 179).
+- **The node split finder runs in AVX-512 on an x86-64 host from Ice Lake or Zen 4 onward.** The finder scores eight features side by side, and under AVX2 each of its eight-wide values is two registers, so every operation ran twice. A second kernel compiled for AVX-512 now runs on a host whose processor reports `avx512vbmi2`; older AVX-512 Xeons, AVX2 hosts and arm64 run what they ran. Same pod against main at 16 threads, a 16,384 x 16,384 fit reads 7.4% shorter depthwise and 3.6% leafwise on a Xeon 6952P and 10.8% and 7.1% on an EPYC 9575F, with the find itself 24 to 38% shorter, and at 12 threads 8.3% and 6.2% on an EPYC 9554, a Zen 4 host; the levelwise grower's finder is not changed. A split is the same bits at either width, so no model hash moves (decisions 179 and 180).
 
 ## [2.12.1] - 2026-11-19
 
