@@ -90,7 +90,7 @@
     "date": "2026-12-18",
     "plane": "cpu",
     "refreshed_for": "2.12.2",
-    "as_of_decision": 170,
+    "as_of_decision": 180,
     "hash_set": "ffbe84b5e0a20f11",
     "refs": {
       "xgboost": "3.3.0",
