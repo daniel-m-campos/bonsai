@@ -584,8 +584,11 @@ accumulate_lanes_body(LaneGroup const &g, LaneSums const &s, LeftSums const *lef
 
 #ifdef __x86_64__
 #define BONSAI_LANE_TARGET __attribute__((target("avx2")))
+#define BONSAI_LANE_TARGET_AVX512                                                      \
+    __attribute__((target("avx512f,avx512dq,avx512vl,avx2")))
 #else
 #define BONSAI_LANE_TARGET
+#define BONSAI_LANE_TARGET_AVX512
 #endif
 
 inline bool lanes_available()
@@ -602,11 +605,57 @@ inline bool lanes_available()
 #endif
 }
 
+#ifdef __x86_64__
+inline bool cpu_from_ice_lake_or_zen4()
+{
+    return __builtin_cpu_supports("avx512vbmi2");
+}
+#endif
+
+inline bool avx512_lanes_available()
+{
+#ifdef __x86_64__
+    static bool const avx512 = []
+    {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx512f") &&
+               __builtin_cpu_supports("avx512dq") &&
+               __builtin_cpu_supports("avx512vl") && cpu_from_ice_lake_or_zen4();
+    }();
+    return avx512;
+#else
+    return false;
+#endif
+}
+
 template <bool TwoDirs, bool Bounded>
 BONSAI_LANE_TARGET void scan_lanes(LaneGroup const &g, LaneGroup const &ahead,
                                    LaneRule const &rule, LaneBest &best)
 {
     scan_lanes_body<TwoDirs, Bounded>(g, ahead, rule, best);
+}
+
+// perf: under AVX2 an eight-lane value is two registers and every operation runs
+// twice; under AVX-512 it is one. 16384 features, 16 threads, same pod, depthwise
+// find: Xeon 6952P 2.01 to 1.52 s, EPYC 9575F 1.85 to 1.15 s.
+template <bool TwoDirs, bool Bounded>
+BONSAI_LANE_TARGET_AVX512 void scan_lanes_avx512(LaneGroup const &g,
+                                                 LaneGroup const &ahead,
+                                                 LaneRule const &rule, LaneBest &best)
+{
+    scan_lanes_body<TwoDirs, Bounded>(g, ahead, rule, best);
+}
+
+template <bool TwoDirs, bool Bounded>
+inline void scan_lanes_on_host(LaneGroup const &g, LaneGroup const &ahead,
+                               LaneRule const &rule, LaneBest &best)
+{
+    if (avx512_lanes_available())
+    {
+        scan_lanes_avx512<TwoDirs, Bounded>(g, ahead, rule, best);
+        return;
+    }
+    scan_lanes<TwoDirs, Bounded>(g, ahead, rule, best);
 }
 
 template <bool Bounded>
@@ -615,11 +664,11 @@ inline void scan_group(LaneGroup const &g, LaneGroup const &ahead, LaneRule cons
 {
     if (g.two_dirs)
     {
-        scan_lanes<true, Bounded>(g, ahead, rule, best);
+        scan_lanes_on_host<true, Bounded>(g, ahead, rule, best);
     }
     else
     {
-        scan_lanes<false, Bounded>(g, ahead, rule, best);
+        scan_lanes_on_host<false, Bounded>(g, ahead, rule, best);
     }
 }
 
