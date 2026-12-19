@@ -8,6 +8,7 @@
 #include <cassert>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -131,11 +132,30 @@ concept LevelSplitFinder = requires(FrontierInput frontier, TreeConfig const &co
     { T::find(frontier, config) } -> std::same_as<SplitOutput>;
 };
 
+// Finds the one cut an oblivious tree makes across its whole frontier.
+//
+// With no monotone constraint the gain is the sum over frontier nodes of the
+// children's scores minus the parents', and `level_directions` is not read.
+// With one, a candidate is scored on the leaf table the tree would hold if it
+// stopped after this cut: its children are pooled along the chains
+// `monotone_chains` gives, and the gain is the pooled children's score minus
+// the pooled frontier's. A cut whose gain the final projection would take
+// back therefore never wins on it. A feature is scored that way when it is
+// constrained or an earlier level cut a constrained feature; every other
+// feature keeps the unpooled arithmetic bit for bit, and past
+// `k_scored_monotone_levels` constrained levels every feature does.
+//
+// Needs `frontier` in leaf order (level 0 the most significant bit, 0 the
+// left child) and one direction (+1, -1, 0) per level cut so far, so
+// `frontier.size() == 1 << level_directions.size()` under a constraint.
+//
+// Pinned by INVARIANT level-score-is-the-projected-objective.
 struct HistogramLevelSplitFinder
 {
-    static SplitOutput find(FrontierInput frontier, TreeConfig const &config);
-    static SplitOutput find_by_feature(FrontierInput     frontier,
-                                       TreeConfig const &config);
+    static SplitOutput find(FrontierInput frontier, TreeConfig const &config,
+                            std::span<int const> level_directions = {});
+    static SplitOutput find_by_feature(FrontierInput frontier, TreeConfig const &config,
+                                       std::span<int const> level_directions = {});
 };
 
 // Soft-threshold on the gradient sum: XGBoost's L1 treatment.
@@ -187,6 +207,125 @@ inline double bounded_leaf_weight(double g, double h, TreeConfig const &config,
 {
     return bounded_leaf_weight(g, h, config.lambda_l1, config.lambda_l2, lo, hi);
 }
+
+// One leaf as a monotone chain weighs it: the L1-thresholded gradient sum and
+// the hessian sum plus lambda_l2. Its Newton step is -grad / weight and its
+// score grad^2 / weight, as `bounded_leaf_weight` and `score` have them.
+struct ScoreLeaf
+{
+    double grad   = 0.0;
+    double weight = 0.0;
+};
+
+// g and h are a fixed gradient/hessian pair, not interchangeable operands.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+constexpr ScoreLeaf score_leaf(double g, double h, double l1, double l2)
+{
+    return {.grad = l1_thresholded(g, l1), .weight = h + l2};
+}
+
+struct ChildTotals
+{
+    double gL, hL, gR, hR;
+};
+
+struct ChildLeaves
+{
+    ScoreLeaf left;
+    ScoreLeaf right;
+    bool      feasible = true;
+};
+
+// A cut that leaves either side under min_child_hess enters the node unsplit,
+// half of it on each side and not `feasible`, so the node adds nothing to the
+// level's gain unless pooling moves it (invariants:
+// infeasible-node-scores-its-parent).
+constexpr ChildLeaves child_leaves(ChildTotals const &s, double l1, double l2,
+                                   double min_child_hess)
+{
+    if (s.hL < min_child_hess || s.hR < min_child_hess)
+    {
+        ScoreLeaf const whole = score_leaf(s.gL + s.gR, s.hL + s.hR, l1, l2);
+        ScoreLeaf const half = {.grad = 0.5 * whole.grad, .weight = 0.5 * whole.weight};
+        return {.left = half, .right = half, .feasible = false};
+    }
+    return {.left  = score_leaf(s.gL, s.hL, l1, l2),
+            .right = score_leaf(s.gR, s.hR, l1, l2)};
+}
+
+// Pool-adjacent-violators, one leaf at a time. `stack[0, top)` holds the
+// chain's blocks so far, values nondecreasing; the leaf joins as a new block
+// and absorbs every block before it whose value is higher. Returns the new
+// top. A leaf of no weight constrains nothing and is skipped. constexpr for
+// the reason `score` is: the device level finder runs this arithmetic too.
+constexpr uint32_t pool_leaf(ScoreLeaf *stack, uint32_t top, ScoreLeaf leaf)
+{
+    if (leaf.weight <= 0.0)
+    {
+        return top;
+    }
+    while (top > 0 &&
+           stack[top - 1].grad * leaf.weight < leaf.grad * stack[top - 1].weight)
+    {
+        leaf.grad += stack[top - 1].grad;
+        leaf.weight += stack[top - 1].weight;
+        --top;
+    }
+    stack[top] = leaf;
+    return top + 1;
+}
+
+// A block's leaves share the block's own Newton step, so it scores as one
+// leaf of the summed statistics, and the total is the objective of the table
+// `project_monotone` would leave (INVARIANT
+// pooled-chain-scores-the-projected-table).
+constexpr double pool_score(ScoreLeaf const *stack, uint32_t top)
+{
+    double total = 0.0;
+    for (uint32_t k = 0; k < top; ++k)
+    {
+        total += stack[k].grad * stack[k].grad / stack[k].weight;
+    }
+    return total;
+}
+
+// The chains one level cut grows while the frontier is walked in chain order.
+// A constrained cut extends the frontier's chain, each node's children
+// entering in the order the sign asks for; a free cut splits it in two, left
+// children in `low` and right in `high`. `low` holds up to twice the
+// frontier chain's length and `high` up to once. A cut no node can make
+// leaves `any_feasible` false and has no gain to offer: its halves sum to the
+// frontier's score only up to rounding.
+struct CutChains
+{
+    ScoreLeaf *low;
+    ScoreLeaf *high;
+    uint32_t   low_top      = 0;
+    uint32_t   high_top     = 0;
+    bool       any_feasible = false;
+
+    constexpr void push(ChildLeaves const &children, int direction)
+    {
+        any_feasible = any_feasible || children.feasible;
+        if (direction == 0)
+        {
+            low_top  = pool_leaf(low, low_top, children.left);
+            high_top = pool_leaf(high, high_top, children.right);
+            return;
+        }
+        bool const rising = direction > 0;
+        low_top = pool_leaf(low, low_top, rising ? children.left : children.right);
+        low_top = pool_leaf(low, low_top, rising ? children.right : children.left);
+    }
+
+    constexpr double finish()
+    {
+        double const total = pool_score(low, low_top) + pool_score(high, high_top);
+        low_top            = 0;
+        high_top           = 0;
+        return total;
+    }
+};
 
 // Per-feature monotone direction; features beyond the configured list are
 // unconstrained.

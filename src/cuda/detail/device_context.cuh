@@ -104,6 +104,7 @@ struct CudaDeviceContext
         Staged<double>           node_bounds;
         Staged<char>             allowed;
         Staged<int>              monotone;
+        Staged<uint32_t>         chain_order;
         DeviceBuffer<FeatBest>   feat_best;
         Staged<FeatBest>         node_best;
         Staged<double>           level_child;
@@ -199,7 +200,10 @@ struct CudaDeviceContext
                            std::span<FeatBest const> best, std::span<SplitOutput> out,
                            std::span<NodeTotals> child_sums);
 
-        void stage_level_sums(std::span<SplitInput const> level);
+        void           stage_level_sums(std::span<SplitInput const> level);
+        LevelChainsDev stage_chains(std::span<SplitInput const> level,
+                                    TreeConfig const &config, size_t n_features,
+                                    std::span<int const> level_directions);
     };
 
     struct LeafPipeline
@@ -420,7 +424,8 @@ struct CudaDeviceContext
                           std::span<NodeTotals> child_sums);
     void find_level_split(Dataset const &ds, TreeConfig const &config,
                           std::span<SplitInput const> level, std::span<SplitOutput> out,
-                          std::span<NodeTotals> child_sums);
+                          std::span<NodeTotals> child_sums,
+                          std::span<int const>  level_directions);
 
     void leaf_begin_root(Dataset const &ds, TreeConfig const &config, floats_view grad,
                          floats_view hess, SplitInput &root,

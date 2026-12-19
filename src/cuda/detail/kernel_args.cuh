@@ -48,6 +48,15 @@ struct ScreenConst
     Interval l1, l2, min_child_hess, min_gain;
 };
 
+struct LevelChainsDev
+{
+    int const      *monotone;
+    uint32_t const *order;
+    uint32_t        chain_len;
+    int             tree_constrained;
+    double          parent_score;
+};
+
 struct NodeScreen
 {
     double   score;

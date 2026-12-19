@@ -173,7 +173,8 @@ concept GPULevelEngine =
              std::span<typename T::PartitionOp const> pops,
              std::span<typename T::LevelOp const> lops, std::span<uint32_t> counts,
              std::span<SplitInput const> level, std::span<SplitOutput> out,
-             std::span<NodeTotals> child_sums, std::span<float const> init_scores) {
+             std::span<NodeTotals> child_sums, std::span<float const> init_scores,
+             std::span<int const> level_directions) {
         typename T::LevelOp;
         typename T::PartitionOp;
         b.begin_root(ds, grad, hess, root, selected);
@@ -182,7 +183,7 @@ concept GPULevelEngine =
         b.advance_level(ds, lops);
         b.advance_layout_only();
         b.find_splits_many(ds, config, level, out, child_sums);
-        b.find_level_split(ds, config, level, out, child_sums);
+        b.find_level_split(ds, config, level, out, child_sums, level_directions);
         {
             b.resident_begin(ds, DeviceMse{}, init_scores, 1.0F)
         } -> std::convertible_to<bool>;

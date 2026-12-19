@@ -186,9 +186,13 @@ class CudaHistogramEngine
     // that split for every slot, and child_sums with each node's (left, right)
     // totals at that cut; they seed the children's SplitInput.sums, which the
     // next level's find reads. Enables ObliviousGrower<CudaHistogramEngine>.
+    // `level_directions` is HistogramLevelSplitFinder::find's: the device
+    // scores a cut by the host finder's rule, so both planes choose the same
+    // one ("matches CPU under a monotone constraint").
     void find_level_split(Dataset const &ds, TreeConfig const &config,
                           std::span<SplitInput const> level, std::span<SplitOutput> out,
-                          std::span<NodeTotals> child_sums);
+                          std::span<NodeTotals> child_sums,
+                          std::span<int const>  level_directions);
 
     // --- GPULeafEngine. Best-first growth expands one leaf at a time, so this
     // plane keeps a per-tree histogram slot pool instead of the level plane's

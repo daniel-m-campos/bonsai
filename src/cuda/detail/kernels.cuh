@@ -8,6 +8,7 @@
 
 #include <vector_types.h>
 
+#include "bonsai/monotone.hpp"
 #include "bonsai/objective_traits.hpp"
 #include "bonsai/split.hpp"
 
@@ -1839,6 +1840,61 @@ struct LevelFindShared
     FeatBest          best[k_level_find_warps];
 };
 
+__forceinline__ __device__ FeatBest level_cut_best(double gain, uint32_t bin, int dl,
+                                                   int valid)
+{
+    return {.gain  = gain,
+            .gL    = 0.0,
+            .hL    = 0.0,
+            .gR    = 0.0,
+            .hR    = 0.0,
+            .bin   = static_cast<int32_t>(bin),
+            .dl    = dl,
+            .valid = valid,
+            .sel   = static_cast<int32_t>(blockIdx.x)};
+}
+
+__forceinline__ __device__ LevelCut level_cut_at(uint32_t pass, uint32_t n_cut)
+{
+    uint32_t const b = (pass * k_level_find_threads) + threadIdx.x;
+    return {.b = b, .pass = pass, .in = b < n_cut};
+}
+
+__forceinline__ __device__ void offer_level_cut(FeatBest &best, double gain,
+                                                LevelCut const &cut, int dl,
+                                                double min_gain)
+{
+    if (cut.in && gain > best.gain && gain >= min_gain)
+    {
+        best = level_cut_best(gain, cut.b, dl, 1);
+    }
+}
+
+__forceinline__ __device__ bool
+open_level_feature(hist_int_t *hists, hist_int_t const *parents,
+                   SiblingDerive const *derive, uint32_t n_nodes, uint32_t n_sel,
+                   uint32_t stride, uint32_t nb, FeatBest *out_feat)
+{
+    derive_level_strips(hists, parents, derive, n_nodes, n_sel, blockIdx.x, stride);
+    __syncthreads();
+    if (threadIdx.x == 0)
+    {
+        out_feat[blockIdx.x] = FeatBest{};
+    }
+    return nb >= 2;
+}
+
+__forceinline__ __device__ void
+close_level_feature(FeatBest  best, FeatBest (&s_best)[k_level_find_warps],
+                    FeatBest *out_feat)
+{
+    best = block_best_cut(best, s_best);
+    if (threadIdx.x == 0)
+    {
+        out_feat[blockIdx.x] = best;
+    }
+}
+
 template <bool k_l1>
 inline __device__ void
 level_find_feature(LevelFindShared &sh, hist_int_t *hists, hist_int_t const *parents,
@@ -1926,6 +1982,130 @@ __global__ void __launch_bounds__(k_level_find_threads)
     }
     level_find_feature<true>(sh, hists, parents, derive, features, n_bins, node_sums,
                              n_sel, n_nodes, stride, cc, out_feat, quant);
+}
+
+inline __device__ void stage_chain_chunk(LevelNode (&s_node)[k_level_find_threads],
+                                         hist_int_t const *hists,
+                                         double const *node_sums, uint32_t const *order,
+                                         uint32_t base, uint32_t n_nodes,
+                                         uint32_t n_sel, uint32_t f, uint32_t stride,
+                                         uint32_t nb, double2 inv, CutConst const &cc)
+{
+    uint32_t const k = base + threadIdx.x;
+    __syncthreads();
+    if (k < n_nodes)
+    {
+        uint32_t const p    = order[k];
+        s_node[threadIdx.x] = stage_level_node<true>(
+            strip_at(hists, p, n_sel, f, stride), node_sums, p, nb, inv, cc.l1, cc.l2);
+    }
+    __syncthreads();
+}
+
+struct ChainScan
+{
+    hist_int_t const *hists;
+    double const     *node_sums;
+    uint32_t          f, n_sel, n_nodes, stride, nb;
+    double2           inv;
+    int               direction;
+};
+
+inline __device__ double chain_cut_gain(LevelFindShared &sh, ChainScan const &scan,
+                                        LevelChainsDev const &chains, LevelCut cut,
+                                        int dl, CutConst const &cc)
+{
+    ScoreLeaf low[k_scored_chain_leaves];
+    ScoreLeaf high[k_scored_chain_leaves / 2];
+    CutChains grown{.low = low, .high = high};
+    double    total = 0.0;
+    for (uint32_t base = 0; base < scan.n_nodes; base += k_level_find_threads)
+    {
+        stage_chain_chunk(sh.node, scan.hists, scan.node_sums, chains.order, base,
+                          scan.n_nodes, scan.n_sel, scan.f, scan.stride, scan.nb,
+                          scan.inv, cc);
+        uint32_t const n_chunk = min(k_level_find_threads, scan.n_nodes - base);
+        for (uint32_t local = 0; local < n_chunk; ++local)
+        {
+            uint32_t const    k  = base + local;
+            LevelNode const   nd = sh.node[local];
+            hist_int_t const *cells =
+                strip_at(scan.hists, chains.order[k], scan.n_sel, scan.f, scan.stride);
+            CutSums const sums =
+                level_cut_sums(cells, cut.in, cut.b, cut.pass, sh.tot[local & 1U]);
+            auto const s =
+                split_sums_dev(static_cast<double>(sums.g) * scan.inv.x,
+                               static_cast<double>(sums.h) * scan.inv.y, nd.miss_g,
+                               nd.miss_h, nd.real_g, nd.real_h, dl);
+            grown.push(child_leaves({.gL = s.gL, .hL = s.hL, .gR = s.gR, .hR = s.hR},
+                                    cc.l1, cc.l2, cc.min_child_hess),
+                       scan.direction);
+            if ((k + 1) % chains.chain_len == 0)
+            {
+                total += grown.finish();
+            }
+        }
+    }
+    return grown.any_feasible ? total - chains.parent_score : 0.0;
+}
+
+inline __device__ void
+level_find_chained_feature(LevelFindShared &sh, hist_int_t *hists,
+                           hist_int_t const *parents, SiblingDerive const *derive,
+                           uint32_t const *features, uint32_t const *n_bins,
+                           double const *node_sums, uint32_t n_sel, uint32_t n_nodes,
+                           uint32_t stride, CutConst const &cc, FeatBest *out_feat,
+                           GhQuant const *quant, LevelChainsDev const &chains)
+{
+    uint32_t const f         = blockIdx.x;
+    uint32_t const fid       = features[f];
+    uint32_t const nb        = n_bins[fid];
+    int const      direction = chains.monotone[fid];
+    if (chains.tree_constrained == 0 && direction == 0)
+    {
+        return;
+    }
+    if (!open_level_feature(hists, parents, derive, n_nodes, n_sel, stride, nb,
+                            out_feat))
+    {
+        return;
+    }
+    uint32_t const  n_cut  = nb - 2;
+    int const       n_dirs = level_missing_dirs(hists, n_nodes, n_sel, f, stride, nb);
+    ChainScan const scan   = {.hists     = hists,
+                              .node_sums = node_sums,
+                              .f         = f,
+                              .n_sel     = n_sel,
+                              .n_nodes   = n_nodes,
+                              .stride    = stride,
+                              .nb        = nb,
+                              .inv       = quant->inv,
+                              .direction = direction};
+
+    FeatBest best = level_cut_best(0.0, 0, 0, 0);
+    for (uint32_t pass = 0; pass * k_level_find_threads < n_cut; ++pass)
+    {
+        LevelCut const cut = level_cut_at(pass, n_cut);
+        for (int dl = 1; dl > 1 - n_dirs; --dl)
+        {
+            offer_level_cut(best, chain_cut_gain(sh, scan, chains, cut, dl, cc), cut,
+                            dl, cc.min_gain);
+        }
+    }
+    close_level_feature(best, sh.best, out_feat);
+}
+
+__global__ void __launch_bounds__(k_level_find_threads)
+    level_find_chained_kernel(hist_int_t *hists, hist_int_t const *parents,
+                              SiblingDerive const *derive, uint32_t const *features,
+                              uint32_t const *n_bins, double const *node_sums,
+                              uint32_t n_sel, uint32_t n_nodes, uint32_t stride,
+                              CutConst cc, FeatBest *out_feat, GhQuant const *quant,
+                              LevelChainsDev chains)
+{
+    __shared__ LevelFindShared sh;
+    level_find_chained_feature(sh, hists, parents, derive, features, n_bins, node_sums,
+                               n_sel, n_nodes, stride, cc, out_feat, quant, chains);
 }
 
 __global__ void level_child_sums_kernel(hist_int_t const *hists,

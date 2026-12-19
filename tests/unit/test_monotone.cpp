@@ -1,9 +1,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <random>
 #include <span>
 #include <vector>
 
 #include "bonsai/monotone.hpp"
+#include "bonsai/split.hpp"
 
 using namespace bonsai; // NOLINT
 
@@ -17,6 +21,70 @@ std::vector<float> projected(std::vector<int> const   &levels,
     project_monotone(std::span<int const>{levels}, std::span<float const>{weights},
                      std::span<float>{table});
     return table;
+}
+
+std::vector<uint32_t> chain_order(std::vector<int> const &levels)
+{
+    return monotone_chains(std::span<int const>{levels}).order;
+}
+
+struct LeafDraw
+{
+    std::vector<ScoreLeaf> leaves;
+    std::vector<float>     values;
+    std::vector<float>     weights;
+};
+
+LeafDraw random_leaves(std::mt19937 &rng, size_t n)
+{
+    std::normal_distribution<double>       grad{0.0, 3.0};
+    std::uniform_real_distribution<double> hess{0.0, 5.0};
+    LeafDraw                               draw;
+    for (size_t leaf = 0; leaf < n; ++leaf)
+    {
+        ScoreLeaf const one = score_leaf(grad(rng), rng() % 5 == 0 ? 0.0 : hess(rng),
+                                         0.0, rng() % 4 == 0 ? 0.0 : 1.0);
+        draw.leaves.push_back(one);
+        draw.values.push_back(
+            one.weight > 0.0 ? static_cast<float>(-one.grad / one.weight) : 0.0F);
+        draw.weights.push_back(static_cast<float>(one.weight));
+    }
+    return draw;
+}
+
+// A leaf of no weight (no hessian under lambda_l2 = 0) scores nothing, as
+// `score` has it, whatever value the projection hands it.
+double table_objective(LeafDraw const &draw)
+{
+    double total = 0.0;
+    for (size_t leaf = 0; leaf < draw.leaves.size(); ++leaf)
+    {
+        if (draw.leaves[leaf].weight <= 0.0)
+        {
+            continue;
+        }
+        double const x = draw.values[leaf];
+        total -=
+            (2.0 * draw.leaves[leaf].grad * x) + (draw.leaves[leaf].weight * x * x);
+    }
+    return total;
+}
+
+double pooled_objective(LeafChains const &chains, std::span<ScoreLeaf const> leaves)
+{
+    std::vector<ScoreLeaf> stack(chains.chain_len);
+    double                 total = 0.0;
+    uint32_t               top   = 0;
+    for (size_t k = 0; k < chains.order.size(); ++k)
+    {
+        top = pool_leaf(stack.data(), top, leaves[chains.order[k]]);
+        if ((k + 1) % chains.chain_len == 0)
+        {
+            total += pool_score(stack.data(), top);
+            top = 0;
+        }
+    }
+    return total;
 }
 
 } // namespace
@@ -134,4 +202,79 @@ TEST_CASE("MonotoneProjection: a longer chain merges only what it must", "[monot
     CHECK(out[5] == Catch::Approx(9.0F));
     CHECK(out[6] == Catch::Approx(3.5F));
     CHECK(out[7] == Catch::Approx(3.5F));
+}
+
+TEST_CASE("MonotoneChains: a tree with no constrained level chains no leaves",
+          "[monotone][edge]")
+{
+    LeafChains const chains = monotone_chains(std::vector<int>{0, 0});
+    CHECK(chains.chain_len == 1);
+    CHECK(chains.order == std::vector<uint32_t>{0, 2, 1, 3});
+    CHECK(monotone_chains({}).order == std::vector<uint32_t>{0});
+}
+
+TEST_CASE("MonotoneChains: a level's sign says which child ranks first", "[monotone]")
+{
+    CHECK(chain_order({+1}) == std::vector<uint32_t>{0, 1});
+    CHECK(chain_order({-1}) == std::vector<uint32_t>{1, 0});
+    CHECK(chain_order({+1, -1}) == std::vector<uint32_t>{1, 0, 3, 2});
+}
+
+TEST_CASE("MonotoneChains: free levels cut the leaves into runs of one chain each",
+          "[monotone]")
+{
+    LeafChains const late = monotone_chains(std::vector<int>{0, +1});
+    CHECK(late.chain_len == 2);
+    CHECK(late.order == std::vector<uint32_t>{0, 1, 2, 3});
+
+    LeafChains const early = monotone_chains(std::vector<int>{+1, 0});
+    CHECK(early.chain_len == 2);
+    CHECK(early.order == std::vector<uint32_t>{0, 2, 1, 3});
+}
+
+TEST_CASE("MonotoneChains: projected scoring stops at six constrained levels",
+          "[monotone][edge]")
+{
+    CHECK(scores_chains(std::vector<int>{}));
+    CHECK(scores_chains(std::vector<int>{+1, -1, +1, 0, 0, +1, -1}));
+    CHECK_FALSE(scores_chains(std::vector<int>{+1, -1, +1, 0, +1, +1, -1}));
+}
+
+// INVARIANT: pooled-chain-scores-the-projected-table
+// The level finder never builds a candidate's projected leaf table. It pools
+// each chain one leaf at a time and scores the blocks, and that number is the
+// regularised objective of the table project_monotone would produce from the
+// same leaves under hessian plus lambda_l2 weights. So the gain a level is
+// chosen on is the gain its finished, projected table delivers.
+TEST_CASE("MonotoneChains: pooling a chain scores the projected table",
+          "[monotone][invariant]")
+{
+    std::mt19937 rng(1219);
+    for (int trial = 0; trial < 400; ++trial)
+    {
+        std::vector<int> levels(1 + (rng() % 5));
+        for (int &direction : levels)
+        {
+            direction = static_cast<int>(rng() % 3) - 1;
+        }
+        LeafDraw draw = random_leaves(rng, size_t{1} << levels.size());
+        project_monotone(levels, draw.weights, draw.values);
+
+        double const want = table_objective(draw);
+        double const got  = pooled_objective(monotone_chains(levels), draw.leaves);
+        REQUIRE(got == Catch::Approx(want).epsilon(1e-6).margin(1e-6));
+    }
+}
+
+TEST_CASE("MonotoneChains: a leaf nothing pools with scores as an unconstrained one",
+          "[monotone]")
+{
+    ScoreLeaf       stack[2];
+    ScoreLeaf const low  = score_leaf(+2.0, 3.0, 0.5, 1.0);
+    ScoreLeaf const high = score_leaf(-4.0, 1.0, 0.5, 1.0);
+    uint32_t        top  = pool_leaf(stack, 0, low);
+    top                  = pool_leaf(stack, top, high);
+    REQUIRE(top == 2);
+    CHECK(pool_score(stack, top) ==
+          score(+2.0, 3.0, 0.5, 1.0) + score(-4.0, 1.0, 0.5, 1.0));
 }

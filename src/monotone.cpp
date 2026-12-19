@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -90,7 +91,7 @@ size_t oriented_leaf(size_t rank, std::span<size_t const> positions,
     return scatter(bits, positions);
 }
 
-void isotonic(std::span<size_t const> chain, std::span<float const> weights,
+void isotonic(std::span<uint32_t const> chain, std::span<float const> weights,
               std::span<float> leaf_table)
 {
     std::vector<LevelSet> blocks;
@@ -127,26 +128,37 @@ void project_monotone(std::span<int const>   level_directions,
     assert(weights.size() == leaf_table.size());
     assert(leaf_table.empty() || leaf_table.size() == size_t{1}
                                                           << level_directions.size());
-    auto const constrained = bit_positions(level_directions, true);
-    if (constrained.empty() || leaf_table.empty())
+    if (leaf_table.empty() || !has_monotone_constraint(level_directions))
     {
         return;
     }
-    auto const free_bits = bit_positions(level_directions, false);
-    auto const signs     = signs_of(level_directions);
+    LeafChains const                chains = monotone_chains(level_directions);
+    std::span<uint32_t const> const order{chains.order};
+    for (size_t begin = 0; begin < order.size(); begin += chains.chain_len)
+    {
+        isotonic(order.subspan(begin, chains.chain_len), weights, leaf_table);
+    }
+}
 
-    size_t const        chain_len = size_t{1} << constrained.size();
-    size_t const        groups    = size_t{1} << free_bits.size();
-    std::vector<size_t> chain(chain_len);
+LeafChains monotone_chains(std::span<int const> level_directions)
+{
+    auto const   constrained = bit_positions(level_directions, true);
+    auto const   free_bits   = bit_positions(level_directions, false);
+    auto const   signs       = signs_of(level_directions);
+    size_t const chain_len   = size_t{1} << constrained.size();
+    size_t const groups      = size_t{1} << free_bits.size();
+    LeafChains   chains{.order = {}, .chain_len = chain_len};
+    chains.order.reserve(chain_len * groups);
     for (size_t group = 0; group < groups; ++group)
     {
         size_t const base = scatter(group, free_bits);
         for (size_t rank = 0; rank < chain_len; ++rank)
         {
-            chain[rank] = base | oriented_leaf(rank, constrained, signs);
+            chains.order.push_back(
+                static_cast<uint32_t>(base | oriented_leaf(rank, constrained, signs)));
         }
-        isotonic(chain, weights, leaf_table);
     }
+    return chains;
 }
 
 } // namespace bonsai

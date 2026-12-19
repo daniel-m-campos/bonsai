@@ -230,9 +230,15 @@ The level finder's scan by feature is find's path only on an x86-64 host without
 
 - enforced by: [`HistogramLevelSplitFinder: the scan by feature matches the lanes to the bit`](../tests/unit/test_split_level.cpp)
 
+### level-score-is-the-projected-objective
+
+Under a monotone constraint the level finder's gain for a candidate is the regularised objective of the leaf table that candidate would leave once projected, minus the same for the frontier as it stands. The winner is therefore the cut whose finished table is best, not the cut whose unconstrained children are. Checked against the definition written out with project_monotone, over frontiers one to eight nodes wide with empty nodes, missing values, both signs, free and constrained earlier levels, and a hessian floor that leaves nodes unsplit.
+
+- enforced by: [`HistogramLevelSplitFinder: a projected gain is the projected table's `](../tests/unit/test_split_level.cpp)
+
 ### levelwise-monotone-holds
 
-A levelwise fit under a monotone constraint produces predictions ordered by that feature, on both the CPU and CUDA engines. The mechanism is a projection of the finished leaf table onto the monotone cone (project_monotone), not a veto during growth, so the tree's structure is whatever the unconstrained search would have chosen.
+A levelwise fit under a monotone constraint produces predictions ordered by that feature, on both the CPU and CUDA engines. The mechanism is a projection of the leaf table onto the monotone cone (project_monotone), not a veto during growth: the finished table is projected, and each level is chosen on the score its own projected table would have, so a cut whose gain the projection takes back is not made.
 
 - enforced by: [`ObliviousGrower: monotone +1 forces non-decreasing predictions`](../tests/unit/test_oblivious_grower.cpp)
 
@@ -259,6 +265,12 @@ A multi-target regression grows one tree per target per round from that target's
 The flattened node table and ObliviousTree::leaf_for agree on one numbering. The table gives internal node i the children 2i+1 and 2i+2 and appends the leaves after the internals in leaf_table order; leaf_for builds its index by shifting a bit per level, left as 0. Those two must name the same leaf for every root-to-leaf path, or the device epilogue and the host walk read different values out of the same tree. Four sites share the scheme, which is past the count where a normal change reliably updates all of them.
 
 - enforced by: [`ObliviousTree: the flattened table numbers leaves as leaf_for does`](../tests/unit/test_oblivious_tree.cpp)
+
+### pooled-chain-scores-the-projected-table
+
+The level finder never builds a candidate's projected leaf table. It pools each chain one leaf at a time and scores the blocks, and that number is the regularised objective of the table project_monotone would produce from the same leaves under hessian plus lambda_l2 weights. So the gain a level is chosen on is the gain its finished, projected table delivers.
+
+- enforced by: [`MonotoneChains: pooling a chain scores the projected table`](../tests/unit/test_monotone.cpp)
 
 ### random-seed-varies-feature-draws
 
