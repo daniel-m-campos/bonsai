@@ -19,7 +19,6 @@
 #include "bonsai/bin_mappers.hpp"
 #include "bonsai/booster.hpp"
 #include "bonsai/config/config.hpp"
-#include "bonsai/dataset.hpp"
 #include "bonsai/io/model.hpp"
 #include "bonsai/objective.hpp"
 #include "bonsai/registry/make_booster.hpp"
@@ -40,6 +39,13 @@ std::vector<uint8_t> read_file_bytes(std::string const &path)
     std::ifstream in(path, std::ios::binary);
     return std::vector<uint8_t>{std::istreambuf_iterator<char>(in),
                                 std::istreambuf_iterator<char>()};
+}
+
+void write_file_bytes(std::string const &path, std::vector<uint8_t> const &bytes)
+{
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<char const *>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
 }
 
 struct TempPath
@@ -76,19 +82,48 @@ Config tiny_cfg()
     return cfg;
 }
 
+std::vector<float> predictions(IBooster const &booster, RawFeatures const &raw)
+{
+    std::vector<float> y_hat(raw.n_rows);
+    booster.predict(raw.view(), y_hat);
+    return y_hat;
+}
+
+// Round-trips the saved file through msgpack, hands the JSON root to
+// `corrupt`, and rewrites it: the shape of every load-validation case.
+template <typename CorruptF>
+void rewrite_corrupted(std::string const &path, CorruptF const &corrupt)
+{
+    auto root = nlohmann::json::from_msgpack(read_file_bytes(path));
+    corrupt(root);
+    write_file_bytes(path, nlohmann::json::to_msgpack(root));
+}
+
+// Saves the booster, corrupts the file, and requires the load to refuse it
+// with a message naming what is wrong.
+template <typename CorruptF>
+void require_load_refuses(IBooster const &booster, BinMappers const &mappers,
+                          Config const &cfg, CorruptF const &corrupt,
+                          std::string const &message)
+{
+    TempPath const tmp;
+    io::save_booster(booster, tmp.str(), mappers, cfg);
+    rewrite_corrupted(tmp.str(), corrupt);
+    REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
+                        Catch::Matchers::ContainsSubstring(message));
+}
+
 } // namespace
 
 TEMPLATE_LIST_TEST_CASE("ModelIo: save -> load -> predict reproduces predictions",
                         "[model_io][smoke]", DispatchCombos)
 {
     skip_without_cuda<type_at_t<1, TestType>>();
-    using O                   = type_at_t<0, TestType>;
-    using G                   = type_at_t<1, TestType>;
-    using S                   = type_at_t<2, TestType>;
-    auto const        batch   = batch_for<O>();
-    BinMappers const  mappers = BinMappers::fit(batch, {});
-    Dataset const     train   = Dataset::bin(batch, mappers, {});
-    RawFeatures const raw     = to_raw(batch);
+    using O                            = type_at_t<0, TestType>;
+    using G                            = type_at_t<1, TestType>;
+    using S                            = type_at_t<2, TestType>;
+    auto const [mappers, train, batch] = build(batch_for<O>());
+    RawFeatures const raw              = to_raw(batch);
 
     Config cfg                  = tiny_cfg();
     cfg.dispatch.objective_name = std::string{impl_name<O>::value};
@@ -100,8 +135,7 @@ TEMPLATE_LIST_TEST_CASE("ModelIo: save -> load -> predict reproduces predictions
         booster->update_one_iter(train);
     }
 
-    std::vector<float> y_before(raw.n_rows);
-    booster->predict(raw.view(), y_before);
+    auto const y_before = predictions(*booster, raw);
 
     TempPath const tmp;
     io::save_booster(*booster, tmp.str(), mappers, cfg);
@@ -113,8 +147,7 @@ TEMPLATE_LIST_TEST_CASE("ModelIo: save -> load -> predict reproduces predictions
     REQUIRE(loaded.mappers.size() == mappers.size());
     REQUIRE(loaded.booster->n_iters() == 5);
 
-    std::vector<float> y_after(raw.n_rows);
-    loaded.booster->predict(raw.view(), y_after);
+    auto const y_after = predictions(*loaded.booster, raw);
 
     for (size_t i = 0; i < y_before.size(); ++i)
     {
@@ -135,9 +168,7 @@ TEST_CASE("ModelIo: full Config round-trips via save/load", "[model_io][config]"
     // (bool, int, unsigned, float, string, vector<int>, vector<string>,
     // optional<float>). If a new leaf type is added to Config without a
     // matching nlohmann conversion, this test fails to compile or round-trip.
-    auto const       batch   = separable_batch();
-    BinMappers const mappers = BinMappers::fit(batch, {});
-    Dataset const    train   = Dataset::bin(batch, mappers, {});
+    auto const [mappers, train, batch] = build(separable_batch());
 
     Config cfg     = tiny_cfg();
     auto   booster = make_booster(cfg);
@@ -182,9 +213,7 @@ TEST_CASE("ModelIo: full Config round-trips via save/load", "[model_io][config]"
 // so a file carries no "device_id" key and a load reads the default.
 TEST_CASE("ModelIo: a saved model carries no device id", "[model_io][config]")
 {
-    auto const       batch   = separable_batch();
-    BinMappers const mappers = BinMappers::fit(batch, {});
-    Dataset const    train   = Dataset::bin(batch, mappers, {});
+    auto const [mappers, train, batch] = build(separable_batch());
 
     Config cfg     = tiny_cfg();
     auto   booster = make_booster(cfg);
@@ -247,38 +276,12 @@ TEST_CASE("ModelIo: bad magic throws", "[model_io][edge]")
     REQUIRE_THROWS(io::load_booster(tmp.str()));
 }
 
-namespace
-{
-
-// Round-trips the saved file through msgpack, hands the JSON root to
-// `corrupt`, and rewrites it: the shape of every load-validation case.
-template <typename CorruptF>
-void rewrite_corrupted(std::string const &path, CorruptF const &corrupt)
-{
-    std::ifstream              in(path, std::ios::binary);
-    std::vector<uint8_t> const bytes{std::istreambuf_iterator<char>(in),
-                                     std::istreambuf_iterator<char>()};
-    auto                       root = nlohmann::json::from_msgpack(bytes);
-    corrupt(root);
-    auto const    out = nlohmann::json::to_msgpack(root);
-    std::ofstream o(path, std::ios::binary);
-    o.write(reinterpret_cast<char const *>(out.data()),
-            static_cast<std::streamsize>(out.size()));
-}
-
-} // namespace
-
 TEST_CASE("ModelIo: a multiclass tree count off the class grid refuses to load",
           "[model_io][edge]")
 {
     auto const src = std::string{BONSAI_TESTS_DATA_DIR} + "/fixture_v7_softmax.bonsai";
-    auto const bytes = read_file_bytes(src);
     TempPath const tmp;
-    {
-        std::ofstream out(tmp.str(), std::ios::binary);
-        out.write(reinterpret_cast<char const *>(bytes.data()),
-                  static_cast<std::streamsize>(bytes.size()));
-    }
+    write_file_bytes(tmp.str(), read_file_bytes(src));
     rewrite_corrupted(tmp.str(), [](nlohmann::json &root)
                       { root["trees"].push_back(root["trees"].back()); });
     REQUIRE_THROWS_WITH(
@@ -288,76 +291,58 @@ TEST_CASE("ModelIo: a multiclass tree count off the class grid refuses to load",
 
 TEST_CASE("ModelIo: corrupt tree shapes refuse to load", "[model_io][edge]")
 {
-    auto const       batch   = batch_for<MSEObjective>();
-    BinMappers const mappers = BinMappers::fit(batch, {});
-    Dataset const    train   = Dataset::bin(batch, mappers, {});
-    Config const     cfg     = tiny_cfg();
+    auto const [mappers, train, batch] = build(batch_for<MSEObjective>());
+    Config const cfg                   = tiny_cfg();
 
     Booster<MSEObjective, DepthwiseGrower<CpuHistogramEngine>, AllRowsSampler> booster{
         cfg};
     booster.update_one_iter(train);
+    auto const load_refuses = [&](auto const &corrupt, char const *message)
+    { require_load_refuses(booster, mappers, cfg, corrupt, message); };
 
     SECTION("dense node link out of range")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(),
-                          [](nlohmann::json &root)
-                          {
-                              auto &node         = root["trees"][0]["nodes"][0];
-                              node["feature_id"] = 0;
-                              node["left"]       = 1U << 20;
-                          });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("point forward"));
+        load_refuses(
+            [](nlohmann::json &root)
+            {
+                auto &node         = root["trees"][0]["nodes"][0];
+                node["feature_id"] = 0;
+                node["left"]       = 1U << 20;
+            },
+            "point forward");
     }
 
     SECTION("a dense tree with no nodes is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(), [](nlohmann::json &root)
-                          { root["trees"][0]["nodes"] = nlohmann::json::array(); });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("no nodes"));
+        load_refuses([](nlohmann::json &root)
+                     { root["trees"][0]["nodes"] = nlohmann::json::array(); },
+                     "no nodes");
     }
 
     SECTION("dense depth beyond the node count")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(), [](nlohmann::json &root)
-                          { root["trees"][0]["depth"] = 1U << 20; });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("node count"));
+        load_refuses([](nlohmann::json &root) { root["trees"][0]["depth"] = 1U << 20; },
+                     "node count");
     }
 
     SECTION("a depth disagreeing with the stored structure is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(),
-                          [](nlohmann::json &root) { root["trees"][0]["depth"] = 0; });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("disagrees"));
+        load_refuses([](nlohmann::json &root) { root["trees"][0]["depth"] = 0; },
+                     "disagrees");
     }
 
     SECTION("a NaN threshold is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(),
-                          [](nlohmann::json &root)
-                          {
-                              auto &node         = root["trees"][0]["nodes"][0];
-                              node["feature_id"] = 0;
-                              node["left"]       = 1;
-                              node["right"]      = 2;
-                              node["threshold_or_value"] =
-                                  std::numeric_limits<double>::quiet_NaN();
-                          });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("not a number"));
+        load_refuses(
+            [](nlohmann::json &root)
+            {
+                auto &node                 = root["trees"][0]["nodes"][0];
+                node["feature_id"]         = 0;
+                node["left"]               = 1;
+                node["right"]              = 2;
+                node["threshold_or_value"] = std::numeric_limits<double>::quiet_NaN();
+            },
+            "not a number");
     }
 
     SECTION("an empty covers array loads but pred_contribs refuses")
@@ -377,84 +362,62 @@ TEST_CASE("ModelIo: corrupt tree shapes refuse to load", "[model_io][edge]")
 
     SECTION("a DAG smuggled through forward links is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(),
-                          [](nlohmann::json &root)
-                          {
-                              auto &nodes = root["trees"][0]["nodes"];
-                              if (nodes.size() >= 3)
-                              {
-                                  nodes[0]["feature_id"] = 0;
-                                  nodes[0]["left"]       = 1;
-                                  nodes[0]["right"]      = 1;
-                              }
-                          });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("form a tree"));
+        load_refuses(
+            [](nlohmann::json &root)
+            {
+                auto &nodes = root["trees"][0]["nodes"];
+                if (nodes.size() >= 3)
+                {
+                    nodes[0]["feature_id"] = 0;
+                    nodes[0]["left"]       = 1;
+                    nodes[0]["right"]      = 1;
+                }
+            },
+            "form a tree");
     }
 
     SECTION("empty mapper cuts are refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(
-            tmp.str(), [](nlohmann::json &root)
-            { root["bin_mappers"][0]["cuts"] = nlohmann::json::array(); });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("cuts"));
+        load_refuses([](nlohmann::json &root)
+                     { root["bin_mappers"][0]["cuts"] = nlohmann::json::array(); },
+                     "cuts");
     }
 
     SECTION("a scalar in place of the mapper cuts is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(), [](nlohmann::json &root)
-                          { root["bin_mappers"][0]["cuts"] = 1.5; });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("array"));
+        load_refuses([](nlohmann::json &root) { root["bin_mappers"][0]["cuts"] = 1.5; },
+                     "array");
     }
 
     SECTION("a covers array shorter than the nodes is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(), [](nlohmann::json &root)
-                          { root["trees"][0]["covers"] = {1.0, 2.0}; });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("covers length"));
+        load_refuses([](nlohmann::json &root)
+                     { root["trees"][0]["covers"] = {1.0, 2.0}; }, "covers length");
     }
 
     SECTION("a backward link cannot smuggle a cycle")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(),
-                          [](nlohmann::json &root)
-                          {
-                              auto &node         = root["trees"][0]["nodes"][0];
-                              node["feature_id"] = 0;
-                              node["left"]       = 0;
-                          });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("point forward"));
+        load_refuses(
+            [](nlohmann::json &root)
+            {
+                auto &node         = root["trees"][0]["nodes"][0];
+                node["feature_id"] = 0;
+                node["left"]       = 0;
+            },
+            "point forward");
     }
 
     SECTION("a split naming a missing feature is refused")
     {
-        TempPath const tmp;
-        io::save_booster(booster, tmp.str(), mappers, cfg);
-        rewrite_corrupted(tmp.str(),
-                          [](nlohmann::json &root)
-                          {
-                              auto &node         = root["trees"][0]["nodes"][0];
-                              node["feature_id"] = 400000000;
-                              node["left"]       = 1;
-                              node["right"]      = 2;
-                          });
-        REQUIRE_THROWS_WITH(
-            io::load_booster(tmp.str()),
-            Catch::Matchers::ContainsSubstring("feature the model lacks"));
+        load_refuses(
+            [](nlohmann::json &root)
+            {
+                auto &node         = root["trees"][0]["nodes"][0];
+                node["feature_id"] = 400000000;
+                node["left"]       = 1;
+                node["right"]      = 2;
+            },
+            "feature the model lacks");
     }
 
     SECTION("oblivious leaf table disagrees with its depth")
@@ -466,12 +429,9 @@ TEST_CASE("ModelIo: corrupt tree shapes refuse to load", "[model_io][edge]")
                 AllRowsSampler>
             oblivious{lvl_cfg};
         oblivious.update_one_iter(train);
-        TempPath const tmp;
-        io::save_booster(oblivious, tmp.str(), mappers, lvl_cfg);
-        rewrite_corrupted(tmp.str(), [](nlohmann::json &root)
-                          { root["trees"][0]["leaves"].erase(0); });
-        REQUIRE_THROWS_WITH(io::load_booster(tmp.str()),
-                            Catch::Matchers::ContainsSubstring("disagrees"));
+        require_load_refuses(
+            oblivious, mappers, lvl_cfg, [](nlohmann::json &root)
+            { root["trees"][0]["leaves"].erase(0); }, "disagrees");
     }
 }
 
@@ -483,10 +443,8 @@ TEST_CASE("ModelIo: a leaf budget that cannot bind saves, loads and keeps traini
     // same triple the save did (the host leaf plane, or the device's
     // depthwise one on CUDA), so the bytes round-trip and the loaded booster
     // continues on the same plane.
-    auto const        batch   = batch_for<MSEObjective>();
-    BinMappers const  mappers = BinMappers::fit(batch, {});
-    Dataset const     train   = Dataset::bin(batch, mappers, {});
-    RawFeatures const raw     = to_raw(batch);
+    auto const [mappers, train, batch] = build(batch_for<MSEObjective>());
+    RawFeatures const raw              = to_raw(batch);
 
     Config cfg                 = tiny_cfg();
     cfg.dispatch.grower_name   = "leafwise";
@@ -496,8 +454,7 @@ TEST_CASE("ModelIo: a leaf budget that cannot bind saves, loads and keeps traini
     {
         booster->update_one_iter(train);
     }
-    std::vector<float> y_before(raw.n_rows);
-    booster->predict(raw.view(), y_before);
+    auto const y_before = predictions(*booster, raw);
 
     TempPath const tmp;
     io::save_booster(*booster, tmp.str(), mappers, cfg);
@@ -505,17 +462,10 @@ TEST_CASE("ModelIo: a leaf budget that cannot bind saves, loads and keeps traini
     REQUIRE(loaded.cfg == cfg);
     REQUIRE(loaded.cfg.dispatch.grower_name == "leafwise");
     REQUIRE(loaded.booster->n_iters() == 3);
-
-    std::vector<float> y_after(raw.n_rows);
-    loaded.booster->predict(raw.view(), y_after);
-    REQUIRE(y_after == y_before);
+    REQUIRE(predictions(*loaded.booster, raw) == y_before);
 
     loaded.booster->update_one_iter(train);
     booster->update_one_iter(train);
     REQUIRE(loaded.booster->n_iters() == 4);
-    std::vector<float> y_warm(raw.n_rows);
-    std::vector<float> y_cold(raw.n_rows);
-    loaded.booster->predict(raw.view(), y_warm);
-    booster->predict(raw.view(), y_cold);
-    REQUIRE(y_warm == y_cold);
+    REQUIRE(predictions(*loaded.booster, raw) == predictions(*booster, raw));
 }
