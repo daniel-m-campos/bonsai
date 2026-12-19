@@ -3,24 +3,22 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "bonsai/bin_mappers.hpp"
 #include "bonsai/booster.hpp"
 #include "bonsai/config/config.hpp"
 #include "bonsai/dataset.hpp"
-#include "bonsai/detail/column_batch.hpp"
 #include "bonsai/objective.hpp"
 #include "bonsai/registry/configurations.hpp"
 #include "bonsai/registry/make_booster.hpp"
 #include "bonsai/registry/names.hpp"
-#include "bonsai/registry/typelists.hpp"
 #include "bonsai/typelist.hpp"
 #include "bonsai/types.hpp"
+#include "test_booster_helpers.hpp"
 #include "test_grower_helpers.hpp"
 
-using namespace bonsai; // NOLINT
+using namespace bonsai;       // NOLINT
+using namespace bonsai::test; // NOLINT
 
 namespace
 {
@@ -33,105 +31,6 @@ Config tiny_cfg()
     cfg.tree_config.max_depth        = 2;
     return cfg;
 }
-
-detail::ColumnBatch separable_batch()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {-1.0F, -1.0F, +1.0F, +1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-Dataset make_dataset(detail::ColumnBatch const &batch)
-{
-    BinMappers const mappers = BinMappers::fit(batch, {});
-    return Dataset::bin(batch, mappers, {});
-}
-
-struct RawFeatures
-{
-    std::vector<float> data;
-    size_t             n_rows;
-    size_t             n_features;
-    features_view      view() const
-    {
-        return features_view{data.data(), n_rows, n_features};
-    }
-};
-
-RawFeatures to_raw(detail::ColumnBatch const &batch)
-{
-    size_t const       n_features = batch.features.size();
-    size_t const       n_rows     = n_features == 0 ? 0 : batch.features[0].size();
-    std::vector<float> data(n_rows * n_features);
-    for (size_t f = 0; f < n_features; ++f)
-    {
-        for (size_t r = 0; r < n_rows; ++r)
-        {
-            data[(r * n_features) + f] = batch.features[f][r];
-        }
-    }
-    return RawFeatures{
-        .data = std::move(data), .n_rows = n_rows, .n_features = n_features};
-}
-
-template <typename O> detail::ColumnBatch batch_for();
-
-template <> detail::ColumnBatch batch_for<MSEObjective>()
-{
-    return separable_batch();
-}
-
-template <> detail::ColumnBatch batch_for<LogLossObjective>()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-template <> detail::ColumnBatch batch_for<MAEObjective>()
-{
-    return batch_for<MSEObjective>();
-}
-
-template <> detail::ColumnBatch batch_for<HuberObjective>()
-{
-    return batch_for<MSEObjective>();
-}
-
-template <> detail::ColumnBatch batch_for<QuantileObjective>()
-{
-    return batch_for<MSEObjective>();
-}
-
-template <> detail::ColumnBatch batch_for<PoissonObjective>()
-{
-    // Non-negative counts (the objective rejects negative labels).
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 1.0F, 3.0F, 5.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-template <> detail::ColumnBatch batch_for<SoftmaxObjective>()
-{
-    // 3-class labels over the same separable feature.
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.5F, 0.6F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F, 2.0F, 2.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-using DispatchCombos = cartesian_product_t<Objectives, Growers, Samplers>;
 
 } // namespace
 
@@ -212,7 +111,7 @@ TEST_CASE("make_booster: grower_runs_on_device answers from the engine type",
 TEMPLATE_LIST_TEST_CASE("make_booster: parity with direct instantiation",
                         "[registry][make_booster][parity]", DispatchCombos)
 {
-    test::skip_without_cuda<type_at_t<1, TestType>>();
+    skip_without_cuda<type_at_t<1, TestType>>();
     using O                 = type_at_t<0, TestType>;
     using G                 = type_at_t<1, TestType>;
     using S                 = type_at_t<2, TestType>;

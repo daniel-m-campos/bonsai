@@ -8,7 +8,6 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 #include <catch2/catch_template_test_macros.hpp>
@@ -21,47 +20,20 @@
 #include "bonsai/booster.hpp"
 #include "bonsai/config/config.hpp"
 #include "bonsai/dataset.hpp"
-#include "bonsai/detail/column_batch.hpp"
 #include "bonsai/io/model.hpp"
 #include "bonsai/objective.hpp"
 #include "bonsai/registry/make_booster.hpp"
 #include "bonsai/registry/names.hpp"
-#include "bonsai/registry/typelists.hpp"
 #include "bonsai/typelist.hpp"
 #include "bonsai/types.hpp"
+#include "test_booster_helpers.hpp"
 #include "test_grower_helpers.hpp"
 
-using namespace bonsai; // NOLINT
+using namespace bonsai;       // NOLINT
+using namespace bonsai::test; // NOLINT
 
 namespace
 {
-
-struct RawFeatures
-{
-    std::vector<float> data;
-    size_t             n_rows;
-    size_t             n_features;
-    features_view      view() const
-    {
-        return features_view{data.data(), n_rows, n_features};
-    }
-};
-
-RawFeatures to_raw(detail::ColumnBatch const &batch)
-{
-    size_t const       n_features = batch.features.size();
-    size_t const       n_rows     = n_features == 0 ? 0 : batch.features[0].size();
-    std::vector<float> data(n_rows * n_features);
-    for (size_t f = 0; f < n_features; ++f)
-    {
-        for (size_t r = 0; r < n_rows; ++r)
-        {
-            data[(r * n_features) + f] = batch.features[f][r];
-        }
-    }
-    return RawFeatures{
-        .data = std::move(data), .n_rows = n_rows, .n_features = n_features};
-}
 
 std::vector<uint8_t> read_file_bytes(std::string const &path)
 {
@@ -104,78 +76,12 @@ Config tiny_cfg()
     return cfg;
 }
 
-detail::ColumnBatch tiny_batch()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {-1.0F, -1.0F, +1.0F, +1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-template <typename O> detail::ColumnBatch batch_for();
-
-template <> detail::ColumnBatch batch_for<MSEObjective>()
-{
-    return tiny_batch();
-}
-
-template <> detail::ColumnBatch batch_for<LogLossObjective>()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-template <> detail::ColumnBatch batch_for<MAEObjective>()
-{
-    return batch_for<MSEObjective>();
-}
-
-template <> detail::ColumnBatch batch_for<HuberObjective>()
-{
-    return batch_for<MSEObjective>();
-}
-
-template <> detail::ColumnBatch batch_for<QuantileObjective>()
-{
-    return batch_for<MSEObjective>();
-}
-
-template <> detail::ColumnBatch batch_for<PoissonObjective>()
-{
-    // Non-negative counts (the objective rejects negative labels).
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 1.0F, 3.0F, 5.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-template <> detail::ColumnBatch batch_for<SoftmaxObjective>()
-{
-    // 3-class labels over the same separable feature.
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.5F, 0.6F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F, 2.0F, 2.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-using DispatchCombos = cartesian_product_t<Objectives, Growers, Samplers>;
-
 } // namespace
 
 TEMPLATE_LIST_TEST_CASE("ModelIo: save -> load -> predict reproduces predictions",
                         "[model_io][smoke]", DispatchCombos)
 {
-    test::skip_without_cuda<type_at_t<1, TestType>>();
+    skip_without_cuda<type_at_t<1, TestType>>();
     using O                   = type_at_t<0, TestType>;
     using G                   = type_at_t<1, TestType>;
     using S                   = type_at_t<2, TestType>;
@@ -229,7 +135,7 @@ TEST_CASE("ModelIo: full Config round-trips via save/load", "[model_io][config]"
     // (bool, int, unsigned, float, string, vector<int>, vector<string>,
     // optional<float>). If a new leaf type is added to Config without a
     // matching nlohmann conversion, this test fails to compile or round-trip.
-    auto const       batch   = tiny_batch();
+    auto const       batch   = separable_batch();
     BinMappers const mappers = BinMappers::fit(batch, {});
     Dataset const    train   = Dataset::bin(batch, mappers, {});
 
@@ -276,7 +182,7 @@ TEST_CASE("ModelIo: full Config round-trips via save/load", "[model_io][config]"
 // so a file carries no "device_id" key and a load reads the default.
 TEST_CASE("ModelIo: a saved model carries no device id", "[model_io][config]")
 {
-    auto const       batch   = tiny_batch();
+    auto const       batch   = separable_batch();
     BinMappers const mappers = BinMappers::fit(batch, {});
     Dataset const    train   = Dataset::bin(batch, mappers, {});
 
