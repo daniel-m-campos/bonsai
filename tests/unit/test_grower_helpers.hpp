@@ -139,9 +139,9 @@ struct Built
     detail::ColumnBatch batch; // retained so ingest tests can re-bin the raw
 };
 
-inline Built build(detail::ColumnBatch batch)
+inline Built build(detail::ColumnBatch batch, BinMapperConfig const &bins = {})
 {
-    BinMappers mappers = BinMappers::fit(batch, BinMapperConfig{});
+    BinMappers mappers = BinMappers::fit(batch, bins);
     Dataset    ds      = Dataset::bin(batch, mappers, {});
     return Built{
         .mappers = std::move(mappers), .ds = std::move(ds), .batch = std::move(batch)};

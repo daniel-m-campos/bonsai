@@ -3,15 +3,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <ios>
-#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "bonsai/bin_mapper.hpp"
@@ -25,8 +21,10 @@
 #include "bonsai/io/model.hpp"
 #include "bonsai/registry/make_booster.hpp"
 #include "bonsai/types.hpp"
+#include "test_grower_helpers.hpp"
 
 using namespace bonsai; // NOLINT
+using test::build;
 
 namespace
 {
@@ -102,19 +100,55 @@ Config from_bins_cfg()
     return cfg;
 }
 
-// Model bytes, through the on-disk format, so "same model" is literal.
-std::vector<uint8_t> saved_bytes(IBooster const &booster, BinMappers const &mappers,
-                                 Config const &cfg, std::string const &name)
+// The model five rounds fit on `ds`, in the on-disk format, so "same model"
+// is literal.
+std::vector<uint8_t> model_bytes(Dataset const &ds, BinMappers const &mappers)
 {
-    auto const path = std::filesystem::temp_directory_path() / name;
-    io::save_booster(booster, path.string(), mappers, cfg);
-    std::ifstream        in(path, std::ios::binary);
-    std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in),
-                               std::istreambuf_iterator<char>()};
-    in.close();
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-    return bytes;
+    Config const cfg     = from_bins_cfg();
+    auto const   booster = make_booster(cfg);
+    for (int i = 0; i < 5; ++i)
+    {
+        booster->update_one_iter(ds);
+    }
+    return io::save_booster_bytes(*booster, mappers, cfg);
+}
+
+// Four rows of one feature under alternating labels.
+detail::ColumnBatch alternating_batch(std::vector<float> weights = {})
+{
+    return detail::ColumnBatch{
+        .features      = {linspace(0.0F, 1.0F, 4)},
+        .labels        = {0.0F, 1.0F, 0.0F, 1.0F},
+        .weights       = std::move(weights),
+        .feature_names = {"a"},
+    };
+}
+
+std::vector<row_id_t> every_nth_row(row_id_t n_rows, row_id_t step)
+{
+    std::vector<row_id_t> ids;
+    for (row_id_t r = 0; r < n_rows; r += step)
+    {
+        ids.push_back(r);
+    }
+    return ids;
+}
+
+// Every bin of `ds`, read both ways a caller can, against the same cell of
+// `parent`.
+void require_same_bins(Dataset const &ds, Dataset const &parent)
+{
+    for (size_t f = 0; f < ds.n_features(); ++f)
+    {
+        REQUIRE(ds.visit_bins(f, [](auto col) { return col.size(); }) ==
+                ds.plane_n_rows());
+        for (size_t r = 0; r < ds.plane_n_rows(); ++r)
+        {
+            REQUIRE(ds.bin_at(f, r) == parent.bin_at(f, r));
+            REQUIRE(ds.visit_bins(f, [r](auto col) { return bin_id_t{col[r]}; }) ==
+                    parent.bin_at(f, r));
+        }
+    }
 }
 
 } // namespace
@@ -123,14 +157,12 @@ TEST_CASE(
     "Dataset: bin produces column-major bin_id storage matching mapper transforms",
     "[dataset][basic]")
 {
-    detail::ColumnBatch batch{
+    auto const [mappers, ds, batch] = build(detail::ColumnBatch{
         .features      = {{0.1F, 0.4F, 0.7F, 0.9F}, {-2.0F, -1.0F, 0.0F, 1.0F}},
         .labels        = {0.0F, 1.0F, 0.0F, 1.0F},
         .weights       = {},
         .feature_names = {"a", "b"},
-    };
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    ds      = Dataset::bin(batch, mappers, {});
+    });
 
     REQUIRE(ds.n_features() == 2);
     REQUIRE(ds.plane_n_rows() == 4);
@@ -147,14 +179,7 @@ TEST_CASE(
 
 TEST_CASE("Dataset: n_rows / n_features / n_bins accessors", "[dataset][accessors]")
 {
-    detail::ColumnBatch batch{
-        .features      = {linspace(0.0F, 1.0F, 8), linspace(-3.0F, 3.0F, 8)},
-        .labels        = std::vector<float>(8, 0.0F),
-        .weights       = {},
-        .feature_names = {"a", "b"},
-    };
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    ds      = Dataset::bin(batch, mappers, {});
+    Dataset const ds = build(two_feature_batch(8)).ds;
 
     CHECK(ds.plane_n_rows() == 8);
     CHECK(ds.n_features() == 2);
@@ -167,14 +192,7 @@ TEST_CASE("Dataset: n_rows / n_features / n_bins accessors", "[dataset][accessor
 TEST_CASE("Dataset: labels pass through, weights empty when uniform",
           "[dataset][labels]")
 {
-    detail::ColumnBatch batch{
-        .features      = {linspace(0.0F, 1.0F, 4)},
-        .labels        = {0.0F, 1.0F, 0.0F, 1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    ds      = Dataset::bin(batch, mappers, {});
+    Dataset const ds = build(alternating_batch()).ds;
 
     auto lab = ds.labels();
     REQUIRE(lab.size() == 4);
@@ -185,14 +203,7 @@ TEST_CASE("Dataset: labels pass through, weights empty when uniform",
 
 TEST_CASE("Dataset: weights pass through when provided", "[dataset][weights]")
 {
-    detail::ColumnBatch batch{
-        .features      = {linspace(0.0F, 1.0F, 4)},
-        .labels        = {0.0F, 1.0F, 0.0F, 1.0F},
-        .weights       = {0.5F, 1.0F, 2.0F, 1.5F},
-        .feature_names = {"a"},
-    };
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    ds      = Dataset::bin(batch, mappers, {});
+    Dataset const ds = build(alternating_batch({0.5F, 1.0F, 2.0F, 1.5F})).ds;
 
     auto w = ds.weights();
     REQUIRE(w.size() == 4);
@@ -202,15 +213,14 @@ TEST_CASE("Dataset: weights pass through when provided", "[dataset][weights]")
 
 TEST_CASE("Dataset: NaN row routes to missing bin (last bin)", "[dataset][missing]")
 {
-    auto const          nan = std::numeric_limits<float>::quiet_NaN();
-    detail::ColumnBatch batch{
-        .features      = {{0.1F, 0.5F, nan, 0.9F}},
-        .labels        = {0.0F, 0.0F, 0.0F, 0.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    ds      = Dataset::bin(batch, mappers, {});
+    auto const    nan = std::numeric_limits<float>::quiet_NaN();
+    Dataset const ds  = build(detail::ColumnBatch{
+                                  .features      = {{0.1F, 0.5F, nan, 0.9F}},
+                                  .labels        = {0.0F, 0.0F, 0.0F, 0.0F},
+                                  .weights       = {},
+                                  .feature_names = {"a"},
+                             })
+                           .ds;
 
     REQUIRE(ds.visit_bins(0, [](auto bins) { return bins.size(); }) == 4);
     CHECK(ds.bin_at(0, 2) == ds.n_bins(0) - 1);
@@ -275,9 +285,7 @@ TEST_CASE("row-major fit and bin match the ColumnBatch overloads exactly", "[dat
 
 TEST_CASE("Dataset: from_bins mints its own lazy caches", "[dataset][from_bins]")
 {
-    auto const       batch   = two_feature_batch(16);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    parent  = Dataset::bin(batch, mappers, {});
+    auto const [mappers, parent, batch] = build(two_feature_batch(16));
     REQUIRE(parent.bins_are_u8());
 
     // Mint the parent's mirror first: a shared row_major_ would already hold
@@ -322,9 +330,8 @@ TEST_CASE("Dataset: from_bins mints its own lazy caches", "[dataset][from_bins]"
 TEST_CASE("Dataset: from_bins returns the u8 bins it was handed",
           "[dataset][from_bins]")
 {
-    auto const       batch   = two_feature_batch(64);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{.max_bin = 8});
-    Dataset const    parent  = Dataset::bin(batch, mappers, {});
+    auto const [mappers, parent, batch] =
+        build(two_feature_batch(64), BinMapperConfig{.max_bin = 8});
     REQUIRE(parent.bins_are_u8());
 
     Bins const    bins = bins_of(parent);
@@ -334,25 +341,14 @@ TEST_CASE("Dataset: from_bins returns the u8 bins it was handed",
     CHECK(ds.plane_n_rows() == parent.plane_n_rows());
     CHECK(ds.n_features() == parent.n_features());
     CHECK(ds.view_n_rows() == parent.plane_n_rows());
-    for (size_t f = 0; f < ds.n_features(); ++f)
-    {
-        REQUIRE(ds.visit_bins(f, [](auto col) { return col.size(); }) ==
-                ds.plane_n_rows());
-        for (size_t r = 0; r < ds.plane_n_rows(); ++r)
-        {
-            REQUIRE(ds.bin_at(f, r) == parent.bin_at(f, r));
-            REQUIRE(ds.visit_bins(f, [r](auto col) { return bin_id_t{col[r]}; }) ==
-                    parent.bin_at(f, r));
-        }
-    }
+    require_same_bins(ds, parent);
 }
 
 TEST_CASE("Dataset: from_bins returns the u16 bins it was handed",
           "[dataset][from_bins]")
 {
-    auto const       batch   = two_feature_batch(600);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{.max_bin = 2048});
-    Dataset const    parent  = Dataset::bin(batch, mappers, {});
+    auto const [mappers, parent, batch] =
+        build(two_feature_batch(600), BinMapperConfig{.max_bin = 2048});
     REQUIRE_FALSE(parent.bins_are_u8());
 
     Bins const    bins = bins_of(parent);
@@ -363,25 +359,13 @@ TEST_CASE("Dataset: from_bins returns the u16 bins it was handed",
     CHECK(ds.n_features() == parent.n_features());
     // u16 bins have no row-major mirror, on either dataset.
     CHECK(ds.mirror().bins().empty());
-    for (size_t f = 0; f < ds.n_features(); ++f)
-    {
-        REQUIRE(ds.visit_bins(f, [](auto col) { return col.size(); }) ==
-                ds.plane_n_rows());
-        for (size_t r = 0; r < ds.plane_n_rows(); ++r)
-        {
-            REQUIRE(ds.bin_at(f, r) == parent.bin_at(f, r));
-            REQUIRE(ds.visit_bins(f, [r](auto col) { return bin_id_t{col[r]}; }) ==
-                    parent.bin_at(f, r));
-        }
-    }
+    require_same_bins(ds, parent);
 }
 
 TEST_CASE("Dataset: from_bins reads its cuts off the mappers it was given",
           "[dataset][from_bins]")
 {
-    auto const       batch   = two_feature_batch(32);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    parent  = Dataset::bin(batch, mappers, {});
+    auto const [mappers, parent, batch] = build(two_feature_batch(32));
 
     Bins const       bins = bins_of(parent);
     BinMappers const kept =
@@ -402,15 +386,10 @@ TEST_CASE("Dataset: from_bins reads its cuts off the mappers it was given",
 
 TEST_CASE("Dataset: from_bins carries labels and weights", "[dataset][from_bins]")
 {
-    detail::ColumnBatch batch{
-        .features      = {linspace(0.0F, 1.0F, 4)},
-        .labels        = {0.0F, 1.0F, 0.0F, 1.0F},
-        .weights       = {0.5F, 1.0F, 2.0F, 1.5F},
-        .feature_names = {"a"},
-    };
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Bins const       bins    = bins_of(Dataset::bin(batch, mappers, {}));
-    Dataset const    ds =
+    auto const [mappers, parent, batch] =
+        build(alternating_batch({0.5F, 1.0F, 2.0F, 1.5F}));
+    Bins const    bins = bins_of(parent);
+    Dataset const ds =
         Dataset::from_bins(BinColumns{bins.u8}, mappers, batch.labels, batch.weights);
 
     REQUIRE(ds.labels().size() == 4);
@@ -430,9 +409,8 @@ TEST_CASE("Dataset: from_bins carries labels and weights", "[dataset][from_bins]
 TEST_CASE("Dataset: from_bins refuses columns that do not describe its rows",
           "[dataset][from_bins]")
 {
-    auto const       batch   = two_feature_batch(16);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Bins const       bins    = bins_of(Dataset::bin(batch, mappers, {}));
+    auto const [mappers, parent, batch] = build(two_feature_batch(16));
+    Bins const bins                     = bins_of(parent);
 
     SECTION("a column shorter than the label vector")
     {
@@ -474,24 +452,12 @@ TEST_CASE("Dataset: from_bins refuses columns that do not describe its rows",
 TEST_CASE("Dataset: a from_bins dataset trains to the same model bytes",
           "[dataset][from_bins]")
 {
-    auto const       batch   = two_feature_batch(256);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    raw     = Dataset::bin(batch, mappers, {});
-    Bins const       bins    = bins_of(raw);
-    Dataset const    rebound =
+    auto const [mappers, raw, batch] = build(two_feature_batch(256));
+    Bins const    bins               = bins_of(raw);
+    Dataset const rebound =
         Dataset::from_bins(BinColumns{bins.u8}, mappers, batch.labels);
 
-    Config const cfg          = from_bins_cfg();
-    auto         from_raw     = make_booster(cfg);
-    auto         from_rebound = make_booster(cfg);
-    for (int i = 0; i < 5; ++i)
-    {
-        from_raw->update_one_iter(raw);
-        from_rebound->update_one_iter(rebound);
-    }
-
-    CHECK(saved_bytes(*from_raw, mappers, cfg, "bonsai_from_bins_raw.msgpack") ==
-          saved_bytes(*from_rebound, mappers, cfg, "bonsai_from_bins_rebound.msgpack"));
+    CHECK(model_bytes(raw, mappers) == model_bytes(rebound, mappers));
 }
 
 namespace
@@ -533,9 +499,7 @@ detail::ColumnBatch four_feature_batch(size_t n)
 TEST_CASE("Dataset: select_features gathers the kept columns, renumbered",
           "[dataset][select_features]")
 {
-    auto const       batch   = four_feature_batch(64);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
+    auto const [mappers, full, batch] = build(four_feature_batch(64));
 
     std::vector<feature_id_t> const keep{2, 0};
     Dataset const                   sub = full.select_features(keep);
@@ -570,9 +534,7 @@ TEST_CASE("Dataset: select_features gathers the kept columns, renumbered",
 TEST_CASE("Dataset: a gathered column equals one binned from its own matrix",
           "[dataset][select_features]")
 {
-    auto const       batch   = four_feature_batch(128);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
+    auto const [mappers, full, batch] = build(four_feature_batch(128));
 
     // The same two columns taken the long way: a matrix of just those
     // features, binned under the cuts the parent already fit. Identical bins
@@ -590,45 +552,23 @@ TEST_CASE("Dataset: a gathered column equals one binned from its own matrix",
     std::vector<feature_id_t> const keep{3, 1};
     Dataset const                   sub = full.select_features(keep);
 
-    Config const cfg         = from_bins_cfg();
-    auto         from_sub    = make_booster(cfg);
-    auto         from_direct = make_booster(cfg);
-    for (int i = 0; i < 5; ++i)
-    {
-        from_sub->update_one_iter(sub);
-        from_direct->update_one_iter(direct);
-    }
-    CHECK(saved_bytes(*from_sub, two_mappers, cfg, "bonsai_selfeat_sub.msgpack") ==
-          saved_bytes(*from_direct, two_mappers, cfg, "bonsai_selfeat_direct.msgpack"));
+    CHECK(model_bytes(sub, two_mappers) == model_bytes(direct, two_mappers));
 }
 
 TEST_CASE("Dataset: keeping every feature in order is the same dataset",
           "[dataset][select_features]")
 {
-    auto const       batch   = four_feature_batch(96);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
-    Dataset const    same = full.select_features(std::vector<feature_id_t>{0, 1, 2, 3});
+    auto const [mappers, full, batch] = build(four_feature_batch(96));
+    Dataset const same = full.select_features(std::vector<feature_id_t>{0, 1, 2, 3});
 
-    Config const cfg       = from_bins_cfg();
-    auto         from_full = make_booster(cfg);
-    auto         from_same = make_booster(cfg);
-    for (int i = 0; i < 5; ++i)
-    {
-        from_full->update_one_iter(full);
-        from_same->update_one_iter(same);
-    }
-    CHECK(saved_bytes(*from_full, mappers, cfg, "bonsai_selfeat_all_full.msgpack") ==
-          saved_bytes(*from_same, mappers, cfg, "bonsai_selfeat_all_same.msgpack"));
+    CHECK(model_bytes(full, mappers) == model_bytes(same, mappers));
 }
 
 TEST_CASE("Dataset: a column selection serves its own bins, not the parent's",
           "[dataset][select_features][aliasing]")
 {
-    auto const       batch   = four_feature_batch(64);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
-    Dataset const    sub     = full.select_features(std::vector<feature_id_t>{2});
+    auto const [mappers, full, batch] = build(four_feature_batch(64));
+    Dataset const sub = full.select_features(std::vector<feature_id_t>{2});
 
     // cols_ and row_major_ are shared_ptr members shared across Dataset
     // copies by design. A selection built by copying the parent would serve
@@ -655,9 +595,7 @@ TEST_CASE("Dataset: a column selection serves its own bins, not the parent's",
 TEST_CASE("Dataset: a column rewrite spends the row view instead of carrying it",
           "[dataset][select_features][views]")
 {
-    auto const       batch   = four_feature_batch(64);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
+    auto const [mappers, full, batch] = build(four_feature_batch(64));
 
     std::vector<row_id_t> const     rows{10, 21, 22, 23, 40, 55};
     std::vector<feature_id_t> const keep{1, 3};
@@ -694,24 +632,13 @@ TEST_CASE("Dataset: a column rewrite spends the row view instead of carrying it"
 
     BinMappers const kept = BinMappers::from_mappers(
         std::vector<BinMapper>{mappers[1], mappers[3]}, {"b", "d"});
-    Config const cfg     = from_bins_cfg();
-    auto         from_rf = make_booster(cfg);
-    auto         from_cf = make_booster(cfg);
-    for (int i = 0; i < 5; ++i)
-    {
-        from_rf->update_one_iter(rows_first);
-        from_cf->update_one_iter(cols_first);
-    }
-    CHECK(saved_bytes(*from_rf, kept, cfg, "bonsai_selfeat_rows_first.msgpack") ==
-          saved_bytes(*from_cf, kept, cfg, "bonsai_selfeat_cols_first.msgpack"));
+    CHECK(model_bytes(rows_first, kept) == model_bytes(cols_first, kept));
 }
 
 TEST_CASE("Dataset: select_features refuses a selection it cannot serve",
           "[dataset][select_features][error]")
 {
-    auto const       batch   = four_feature_batch(32);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
+    auto const [mappers, full, batch] = build(four_feature_batch(32));
 
     SECTION("no features at all")
     {
@@ -734,9 +661,7 @@ TEST_CASE("Dataset: select_features refuses a selection it cannot serve",
 TEST_CASE("Dataset: materialize gathers a view's rows into a plane of its own",
           "[dataset][materialize]")
 {
-    auto const       batch   = four_feature_batch(64);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
+    auto const [mappers, full, batch] = build(four_feature_batch(64));
 
     // Descending, so the result cannot coincide with the parent's layout.
     std::vector<row_id_t> rows;
@@ -770,33 +695,20 @@ TEST_CASE("Dataset: materialize gathers a view's rows into a plane of its own",
 TEST_CASE("Dataset: materializing a whole dataset in order changes nothing",
           "[dataset][materialize]")
 {
-    auto const       batch   = four_feature_batch(96);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
-    Dataset const    copy    = full.materialize();
+    auto const [mappers, full, batch] = build(four_feature_batch(96));
+    Dataset const copy                = full.materialize();
 
     // The identity view gathers every row in order, so the bins are the same
     // bins and the fit takes the same path: byte identity holds here, which it
     // does not for a permutation (a bin sums its rows in list order and float
     // addition is not associative).
-    Config const cfg       = from_bins_cfg();
-    auto         from_full = make_booster(cfg);
-    auto         from_copy = make_booster(cfg);
-    for (int i = 0; i < 5; ++i)
-    {
-        from_full->update_one_iter(full);
-        from_copy->update_one_iter(copy);
-    }
-    CHECK(saved_bytes(*from_full, mappers, cfg, "bonsai_mat_full.msgpack") ==
-          saved_bytes(*from_copy, mappers, cfg, "bonsai_mat_copy.msgpack"));
+    CHECK(model_bytes(full, mappers) == model_bytes(copy, mappers));
 }
 
 TEST_CASE("Dataset: a materialized view serves its own bins",
           "[dataset][materialize][aliasing]")
 {
-    auto const       batch   = four_feature_batch(64);
-    BinMappers const mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const    full    = Dataset::bin(batch, mappers, {});
+    auto const [mappers, full, batch] = build(four_feature_batch(64));
 
     std::vector<row_id_t> const rows{5, 6, 7, 8};
     Dataset const               done =
@@ -824,15 +736,9 @@ TEST_CASE("Dataset: a materialized view serves its own bins",
 TEST_CASE("Dataset: a view narrows its rows and leaves the plane alone",
           "[dataset][view][invariant]")
 {
-    detail::ColumnBatch batch   = four_feature_batch(512);
-    auto const          mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const       ds      = Dataset::bin(batch, mappers, DataConfig{});
+    Dataset const ds = build(four_feature_batch(512)).ds;
 
-    std::vector<row_id_t> ids;
-    for (row_id_t r = 0; r < 512; r += 3)
-    {
-        ids.push_back(r);
-    }
+    auto const    ids  = every_nth_row(512, 3);
     Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
 
     CHECK(view.view_n_rows() == ids.size());
@@ -845,16 +751,11 @@ TEST_CASE("a view copies nothing, not even its labels", "[dataset][view]")
     // Pointer identity, not equality: a deep copy would compare equal and
     // pass a value check while costing 64MB per view at 16M rows, which is
     // the cost a row view exists to avoid.
-    detail::ColumnBatch batch = four_feature_batch(512);
-    batch.weights.assign(512, 1.5F);
-    auto const    mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const ds      = Dataset::bin(batch, mappers, DataConfig{});
+    detail::ColumnBatch weighted = four_feature_batch(512);
+    weighted.weights.assign(512, 1.5F);
+    Dataset const ds = build(std::move(weighted)).ds;
 
-    std::vector<row_id_t> ids;
-    for (row_id_t r = 0; r < 512; r += 3)
-    {
-        ids.push_back(r);
-    }
+    auto const    ids  = every_nth_row(512, 3);
     Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
 
     CHECK(view.labels().data() == ds.labels().data());
@@ -866,11 +767,9 @@ TEST_CASE("a rewrite owns its labels rather than sharing them", "[dataset][view]
 {
     // The other half of the contract: select_features gathers, so the result
     // must NOT alias the parent, or freeing the parent would strand it.
-    detail::ColumnBatch             batch = four_feature_batch(256);
-    auto const                      maps  = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const                   ds    = Dataset::bin(batch, maps, DataConfig{});
-    std::vector<feature_id_t> const keep  = {2, 0};
-    Dataset const                   sub   = ds.select_features(keep);
+    Dataset const                   ds   = build(four_feature_batch(256)).ds;
+    std::vector<feature_id_t> const keep = {2, 0};
+    Dataset const                   sub  = ds.select_features(keep);
 
     CHECK(sub.labels().data() != ds.labels().data());
     CHECK(sub.labels().size() == ds.plane_n_rows());
@@ -916,9 +815,7 @@ TEST_CASE("the mirror addresses a second column block", "[dataset][mirror]")
     size_t const width  = Dataset::mirror_tile_width();
     size_t const nf     = width + 5; // one full block, one 5-wide tail
     size_t const n      = 6;
-    auto const   batch  = two_block_batch(n, nf);
-    auto const   maps   = BinMappers::fit(batch, BinMapperConfig{});
-    auto const   ds     = Dataset::bin(batch, maps, DataConfig{});
+    auto const   ds     = build(two_block_batch(n, nf)).ds;
     auto const   mirror = ds.mirror().bins();
 
     REQUIRE(ds.n_features() == nf);
@@ -938,9 +835,7 @@ TEST_CASE("the mirror's block layout is what it claims", "[dataset][mirror]")
     size_t const width = Dataset::mirror_tile_width();
     size_t const nf    = width + 5;
     size_t const n     = 6;
-    auto const   batch = two_block_batch(n, nf);
-    auto const   maps  = BinMappers::fit(batch, BinMapperConfig{});
-    auto const   ds    = Dataset::bin(batch, maps, DataConfig{});
+    auto const   ds    = build(two_block_batch(n, nf)).ds;
 
     // Block 0 is row-major over `width` columns.
     CHECK(ds.mirror().index(0, 0) == 0);
@@ -970,15 +865,9 @@ TEST_CASE("a view shares its parent's bin store; a rewrite owns one",
     // The store is the sharing unit: one per binned matrix, shared by every
     // view over it, owned outright by a rewrite. Pointer identity, because
     // identity is what the device cache keys its uploads off.
-    detail::ColumnBatch batch   = four_feature_batch(256);
-    auto const          mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const       ds      = Dataset::bin(batch, mappers, DataConfig{});
+    Dataset const ds = build(four_feature_batch(256)).ds;
 
-    std::vector<row_id_t> ids;
-    for (row_id_t r = 0; r < 256; r += 2)
-    {
-        ids.push_back(r);
-    }
+    auto const    ids  = every_nth_row(256, 2);
     Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
     CHECK(&view.store() == &ds.store());
 
@@ -1000,20 +889,14 @@ TEST_CASE("identity tokens: minted, shared by copies, distinct per fit",
     // The caches these feed skip work on equality, so the hazard is tokens
     // comparing EQUAL for different things. Addresses fail that under
     // allocator or stack-slot reuse; minted counters cannot.
-    detail::ColumnBatch batch   = four_feature_batch(128);
-    auto const          mappers = BinMappers::fit(batch, BinMapperConfig{});
-    Dataset const       ds      = Dataset::bin(batch, mappers, DataConfig{});
+    auto const [mappers, ds, batch] = build(four_feature_batch(128));
 
     // A copy is the same fit; a view is a different fit over the same labels.
     Dataset const copy = ds;
     CHECK(copy.fit_identity() == ds.fit_identity());
     CHECK(copy.labels_identity() == ds.labels_identity());
 
-    std::vector<row_id_t> ids;
-    for (row_id_t r = 0; r < 128; r += 2)
-    {
-        ids.push_back(r);
-    }
+    auto const    ids  = every_nth_row(128, 2);
     Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
     CHECK(view.fit_identity() != ds.fit_identity());
     CHECK(view.labels_identity() == ds.labels_identity());
