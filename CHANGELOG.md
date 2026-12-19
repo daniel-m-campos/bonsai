@@ -4,6 +4,10 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- **A levelwise or `cuda_levelwise` fit under a monotone constraint chooses each level on its projected leaf table.** The level finder scored every cut as if unconstrained and the projection ran once at the end of the tree, so a level could be spent on a cut whose gain the projection then took back. The finder now pools each candidate's leaves along the constraint's chains before it scores them, on the host and in a second device kernel, and the final projection weighs a leaf by its hessian plus `lambda_l2`. California Housing with `+1` on MedInc reads R² 0.825 where 2.12.2 read 0.792 and CatBoost reads 0.825; an airline logloss fit reads 0.4712 where 2.12.2 read 0.4832 and CatBoost reads 0.4707. A constrained levelwise model therefore differs from 2.12.2's; a model with no constraint is byte-identical. A constrained host fit takes about a third longer on the host that timed it ([decision 181](docs/decisions.md#181-levelwise-scores-a-level-on-its-projected-leaf-table-adopted)).
+
 ## [2.12.2] - 2026-12-18
 
 A patch release for two host changes. The node split finder runs in AVX-512 on an x86-64 host from Ice Lake or Zen 4 onward: same pod against the build before it, a 16,384 x 16,384 fit reads 7.4% shorter depthwise on a Xeon 6952P, 10.8% on an EPYC 9575F and 8.3% on an EPYC 9554, with leafwise 3.6 to 7.1% shorter (decisions 179 and 180). A MAE, Huber or Quantile fit on a host grower renews its largest leaf first, and a 2M x 32 levelwise fit reads 3.9 to 9.7% shorter across three hosts (decision 178). No model hash moves on the host or the device. The cpu-tall and cpu-wide standings are measured again for this release, because their depthwise and leafwise cells run the changed finder; the other axes keep their last measurement, carried forward under decision 175's rule for a patch release (decision 180).
