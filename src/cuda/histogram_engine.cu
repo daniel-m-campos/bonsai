@@ -147,9 +147,10 @@ void CudaHistogramEngine::find_splits_many(Dataset const &ds, TreeConfig const &
 void CudaHistogramEngine::find_level_split(Dataset const &ds, TreeConfig const &config,
                                            std::span<SplitInput const> level,
                                            std::span<SplitOutput>      out,
-                                           std::span<NodeTotals>       child_sums)
+                                           std::span<NodeTotals>       child_sums,
+                                           std::span<int const>        level_directions)
 {
-    impl_->ctx.find_level_split(ds, config, level, out, child_sums);
+    impl_->ctx.find_level_split(ds, config, level, out, child_sums, level_directions);
 }
 
 void CudaHistogramEngine::leaf_begin_root(Dataset const &ds, TreeConfig const &config,

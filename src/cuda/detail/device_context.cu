@@ -4,6 +4,7 @@
 #include "bonsai/cuda/histogram_engine.hpp"
 #include "bonsai/dataset.hpp"
 #include "bonsai/histogram.hpp"
+#include "bonsai/monotone.hpp"
 #include "bonsai/parallel.hpp"
 #include "bonsai/split.hpp"
 #include "bonsai/types.hpp"
@@ -1157,11 +1158,40 @@ void CudaDeviceContext::find_splits_many(Dataset const &ds, TreeConfig const &co
     lap(prof.unpack_s);
 }
 
-void CudaDeviceContext::find_level_split(Dataset const & /*ds*/,
-                                         TreeConfig const           &config,
+LevelChainsDev CudaDeviceContext::LevelPipeline::stage_chains(
+    std::span<SplitInput const> level, TreeConfig const &config, size_t n_features,
+    std::span<int const> level_directions)
+{
+    LeafChains const chains = monotone_chains(level_directions);
+    stage_monotone(monotone, config, n_features);
+    chain_order.assign(chains.order);
+    std::vector<ScoreLeaf> stack(chains.chain_len);
+    double                 parent_score = 0.0;
+    uint32_t               top          = 0;
+    for (size_t k = 0; k < chains.order.size(); ++k)
+    {
+        NodeTotals const &sums = level[chains.order[k]].sums;
+        top                    = pool_leaf(stack.data(), top,
+                                           score_leaf(sums.sum_grad, sums.sum_hess, config.lambda_l1,
+                                                      config.lambda_l2));
+        if ((k + 1) % chains.chain_len == 0)
+        {
+            parent_score += pool_score(stack.data(), top);
+            top = 0;
+        }
+    }
+    return {.monotone         = monotone.device(),
+            .order            = chain_order.device(),
+            .chain_len        = static_cast<uint32_t>(chains.chain_len),
+            .tree_constrained = has_monotone_constraint(level_directions) ? 1 : 0,
+            .parent_score     = parent_score};
+}
+
+void CudaDeviceContext::find_level_split(Dataset const &ds, TreeConfig const &config,
                                          std::span<SplitInput const> level,
                                          std::span<SplitOutput>      out,
-                                         std::span<NodeTotals>       child_sums)
+                                         std::span<NodeTotals>       child_sums,
+                                         std::span<int const>        level_directions)
 {
     size_t const n    = level.size();
     auto        &prof = prof_counters;
@@ -1169,6 +1199,11 @@ void CudaDeviceContext::find_level_split(Dataset const & /*ds*/,
 
     wait_for_profile(lap);
     lvl.stage_level_sums(level);
+    bool const projected = has_monotone_constraint(config.monotone_constraints) &&
+                           scores_chains(level_directions);
+    LevelChainsDev const chains =
+        projected ? lvl.stage_chains(level, config, ds.n_features(), level_directions)
+                  : LevelChainsDev{};
     lap(prof.lfind_stage_s);
 
     lvl.feat_best.reserve(lvl.n_selected);
@@ -1184,13 +1219,26 @@ void CudaDeviceContext::find_level_split(Dataset const & /*ds*/,
                                            lvl.stride);
         check(cudaGetLastError(), "level derive launch");
     }
-    level_find_kernel<<<dim3(lvl.n_selected), dim3(k_level_find_threads)>>>(
-        lvl.cur().data(), lvl.other().data(),
-        finder_derives ? lvl.derive.device() : nullptr, lvl.features.device(),
-        data.n_bins_ptr(), lvl.node_sums.device(), lvl.n_selected,
-        static_cast<uint32_t>(n), lvl.stride, cut_const(config), lvl.feat_best.data(),
-        grads.quant.data());
-    check(cudaGetLastError(), "level find launch");
+    SiblingDerive const *const derive = finder_derives ? lvl.derive.device() : nullptr;
+    if (chains.tree_constrained == 0)
+    {
+        level_find_kernel<<<dim3(lvl.n_selected), dim3(k_level_find_threads)>>>(
+            lvl.cur().data(), lvl.other().data(), derive, lvl.features.device(),
+            data.n_bins_ptr(), lvl.node_sums.device(), lvl.n_selected,
+            static_cast<uint32_t>(n), lvl.stride, cut_const(config),
+            lvl.feat_best.data(), grads.quant.data());
+        check(cudaGetLastError(), "level find launch");
+    }
+    if (projected)
+    {
+        level_find_chained_kernel<<<dim3(lvl.n_selected), dim3(k_level_find_threads)>>>(
+            lvl.cur().data(), lvl.other().data(),
+            chains.tree_constrained != 0 ? derive : nullptr, lvl.features.device(),
+            data.n_bins_ptr(), lvl.node_sums.device(), lvl.n_selected,
+            static_cast<uint32_t>(n), lvl.stride, cut_const(config),
+            lvl.feat_best.data(), grads.quant.data(), chains);
+        check(cudaGetLastError(), "level chained find launch");
+    }
     reduce_kernel<<<dim3(1), dim3(k_reduce_threads)>>>(
         lvl.feat_best.data(), lvl.n_selected, lvl.node_best.device());
     check(cudaGetLastError(), "level reduce launch");

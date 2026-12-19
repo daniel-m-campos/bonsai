@@ -2,6 +2,7 @@
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstddef>
 #include <random>
 #include <utility>
@@ -9,6 +10,7 @@
 
 #include "bonsai/config/tree_config.hpp"
 #include "bonsai/histogram.hpp"
+#include "bonsai/monotone.hpp"
 #include "bonsai/split.hpp"
 #include "bonsai/types.hpp"
 #include "test_split_helpers.hpp"
@@ -175,7 +177,309 @@ std::vector<SplitInput> random_frontier(std::mt19937 &rng)
     return frontier;
 }
 
+struct LeafTable
+{
+    std::vector<double> grad;
+    std::vector<float>  weight;
+    std::vector<float>  value;
+
+    void push(double g, double w)
+    {
+        grad.push_back(g);
+        weight.push_back(static_cast<float>(w));
+        value.push_back(w > 0.0 ? static_cast<float>(-g / w) : 0.0F);
+    }
+
+    double projected_objective(std::vector<int> const &levels)
+    {
+        project_monotone(levels, weight, value);
+        double total = 0.0;
+        for (size_t leaf = 0; leaf < grad.size(); ++leaf)
+        {
+            double const x = value[leaf];
+            total -=
+                (2.0 * grad[leaf] * x) + (static_cast<double>(weight[leaf]) * x * x);
+        }
+        return total;
+    }
+};
+
+struct MonotoneLevel
+{
+    std::vector<SplitInput> frontier;
+    std::vector<int>        directions;
+    TreeConfig              cfg;
+};
+
+// The definition the finder is held to, written the long way: build the leaf
+// table a candidate would leave, project it, and read the objective off it.
+double reference_gain(MonotoneLevel const &level, feature_id_t fid, size_t b,
+                      bool default_left)
+{
+    TreeConfig const &cfg = level.cfg;
+    LeafTable         parents;
+    LeafTable         children;
+    for (SplitInput const &node : level.frontier)
+    {
+        if (node.hists.empty())
+        {
+            double const share = cfg.min_child_hess > 0.0F ? 0.5 : 1.0;
+            parents.push(0.0, cfg.lambda_l2);
+            children.push(0.0, share * cfg.lambda_l2);
+            children.push(0.0, share * cfg.lambda_l2);
+            continue;
+        }
+        ParentScan const p      = parent_scan(node, fid, cfg);
+        HistCell const   totals = node.hists[fid].totals();
+        double const     whole  = l1_thresholded(totals.sum_grad, cfg.lambda_l1);
+        double const     weight = totals.sum_hess + cfg.lambda_l2;
+        parents.push(whole, weight);
+        double const m_grad = default_left ? p.missing.sum_grad : 0.0;
+        double const m_hess = default_left ? p.missing.sum_hess : 0.0;
+        double const gL     = p.prefix[b].sum_grad + m_grad;
+        double const hL     = p.prefix[b].sum_hess + m_hess;
+        double const gR     = totals.sum_grad - gL;
+        double const hR     = totals.sum_hess - hL;
+        if (hL < cfg.min_child_hess || hR < cfg.min_child_hess)
+        {
+            children.push(0.5 * whole, 0.5 * weight);
+            children.push(0.5 * whole, 0.5 * weight);
+            continue;
+        }
+        children.push(l1_thresholded(gL, cfg.lambda_l1), hL + cfg.lambda_l2);
+        children.push(l1_thresholded(gR, cfg.lambda_l1), hR + cfg.lambda_l2);
+    }
+    std::vector<int> after = level.directions;
+    after.push_back(monotone_constraint_of(cfg, fid));
+    return children.projected_objective(after) -
+           parents.projected_objective(level.directions);
+}
+
+MonotoneLevel random_monotone_level(std::mt19937 &rng)
+{
+    size_t const        depth        = rng() % 4;
+    size_t const        n_features   = 1 + (rng() % 5);
+    bool const          with_missing = rng() % 2 == 0;
+    std::vector<size_t> bins(n_features);
+    for (size_t &n : bins)
+    {
+        n = std::uniform_int_distribution<size_t>(2, 12)(rng);
+    }
+    MonotoneLevel level{.frontier = {}, .directions = {}, .cfg = random_rule(rng)};
+    level.cfg.lambda_l2 = rng() % 3 == 0 ? 0.5F : 1.0F;
+    for (size_t p = 0; p < size_t{1} << depth; ++p)
+    {
+        level.frontier.push_back(rng() % 6 == 0 && p > 0
+                                     ? SplitInput{}
+                                     : random_parent(rng, bins, with_missing));
+    }
+    for (size_t fid = 0; fid < n_features; ++fid)
+    {
+        level.cfg.monotone_constraints.push_back(static_cast<int>(rng() % 3) - 1);
+    }
+    bool const constrained = has_monotone_constraint(level.cfg.monotone_constraints);
+    for (size_t lvl = 0; lvl < depth; ++lvl)
+    {
+        level.directions.push_back(constrained ? static_cast<int>(rng() % 3) - 1 : 0);
+    }
+    return level;
+}
+
+// The reference holds its table in float, as the tree does, so it agrees with
+// the finder's doubles to about seven digits of the scores involved.
+double float_slack(MonotoneLevel const &level, double gain)
+{
+    double scale = 1.0 + std::abs(gain);
+    for (SplitInput const &node : level.frontier)
+    {
+        if (!node.hists.empty())
+        {
+            HistCell const t = node.hists[0].totals();
+            scale += score(t.sum_grad, t.sum_hess, 0.0, level.cfg.lambda_l2);
+        }
+    }
+    return 1e-5 * scale;
+}
+
 } // namespace
+
+// The constrained feature's cut at bin 0 puts the higher value on the left,
+// which a +1 constraint forbids: the projection pools the two children back
+// into the parent and the cut's gain of 9 comes to nothing. The free
+// feature's weak cut keeps its 0.25.
+TEST_CASE("HistogramLevelSplitFinder: a cut the projection takes back loses to one it "
+          "keeps",
+          "[split][level][monotone]")
+{
+    Histogram forbidden{3};
+    forbidden.add(0, -3.0, 1.0);
+    forbidden.add(1, +3.0, 1.0);
+    Histogram weak{3};
+    weak.add(0, -0.5, 1.0);
+    weak.add(1, +0.5, 1.0);
+    SplitInput node{.hists = {}, .rows = {}};
+    node.hists.push_back(std::move(forbidden));
+    node.hists.push_back(std::move(weak));
+    FrontierInput const root{&node, 1};
+    TreeConfig cfg{.min_child_hess = 0.0F, .lambda_l2 = 1.0F, .min_data_in_leaf = 0};
+
+    SplitOutput const unconstrained = HistogramLevelSplitFinder::find(root, cfg);
+    REQUIRE(unconstrained.valid);
+    CHECK(unconstrained.feature_id == feature_id_t{0});
+    CHECK(unconstrained.gain == 9.0);
+
+    SECTION("the constraint the cut violates hands the level to the other feature")
+    {
+        cfg.monotone_constraints = {+1, 0};
+        SplitOutput const s      = HistogramLevelSplitFinder::find(root, cfg);
+        REQUIRE(s.valid);
+        CHECK(s.feature_id == feature_id_t{1});
+        CHECK(s.bin_id == bin_id_t{0});
+        CHECK(s.gain == 0.25);
+        CHECK(same_split(s, HistogramLevelSplitFinder::find_by_feature(root, cfg)));
+    }
+    SECTION("the constraint the cut honours leaves its gain whole")
+    {
+        cfg.monotone_constraints = {-1, 0};
+        SplitOutput const s      = HistogramLevelSplitFinder::find(root, cfg);
+        REQUIRE(s.valid);
+        CHECK(s.feature_id == feature_id_t{0});
+        CHECK(s.gain == 9.0);
+    }
+    SECTION("with no other feature the level has no cut")
+    {
+        cfg.monotone_constraints = {+1, +1};
+        CHECK_FALSE(HistogramLevelSplitFinder::find(root, cfg).valid);
+    }
+}
+
+// INVARIANT: level-score-is-the-projected-objective
+// Under a monotone constraint the level finder's gain for a candidate is the
+// regularised objective of the leaf table that candidate would leave once
+// projected, minus the same for the frontier as it stands. The winner is
+// therefore the cut whose finished table is best, not the cut whose
+// unconstrained children are. Checked against the definition written out with
+// project_monotone, over frontiers one to eight nodes wide with empty nodes,
+// missing values, both signs, free and constrained earlier levels, and a
+// hessian floor that leaves nodes unsplit.
+TEST_CASE("HistogramLevelSplitFinder: a projected gain is the projected table's "
+          "objective",
+          "[split][level][monotone][invariant]")
+{
+    std::mt19937 rng(1912);
+    size_t       valid = 0;
+    for (int trial = 0; trial < 400; ++trial)
+    {
+        MonotoneLevel const level = random_monotone_level(rng);
+        SplitOutput const   got   = HistogramLevelSplitFinder::find(
+            level.frontier, level.cfg, level.directions);
+        REQUIRE(same_split(got, HistogramLevelSplitFinder::find_by_feature(
+                                    level.frontier, level.cfg, level.directions)));
+
+        double const floor      = got.valid ? got.gain : level.cfg.min_gain_to_split;
+        size_t const n_features = populated_front(level.frontier).hists.size();
+        for (feature_id_t fid = 0; fid < n_features; ++fid)
+        {
+            size_t const cuts =
+                populated_front(level.frontier).hists[fid].prefix_size();
+            for (size_t b = 0; b < cuts; ++b)
+            {
+                for (bool const default_left : {true, false})
+                {
+                    double const want = reference_gain(level, fid, b, default_left);
+                    REQUIRE(want <= floor + float_slack(level, want));
+                }
+            }
+        }
+        if (got.valid)
+        {
+            REQUIRE(got.gain ==
+                    Catch::Approx(reference_gain(level, got.feature_id, got.bin_id,
+                                                 got.default_left))
+                        .margin(float_slack(level, got.gain)));
+            ++valid;
+        }
+    }
+    CHECK(valid > 200);
+}
+
+TEST_CASE("HistogramLevelSplitFinder: a free feature keeps its unprojected gain until "
+          "the tree cuts a constrained one",
+          "[split][level][monotone]")
+{
+    std::mt19937 rng(77);
+    size_t       free_wins = 0;
+    for (int trial = 0; trial < 200; ++trial)
+    {
+        MonotoneLevel level = random_monotone_level(rng);
+        level.directions.assign(level.directions.size(), 0);
+        level.cfg.monotone_constraints.assign(level.cfg.monotone_constraints.size(), 0);
+        level.cfg.monotone_constraints[0] = +1;
+        SplitOutput const got             = HistogramLevelSplitFinder::find(
+            level.frontier, level.cfg, level.directions);
+        if (!got.valid || got.feature_id == 0)
+        {
+            continue;
+        }
+        SplitOutput want;
+        for (feature_id_t fid = 1; fid < populated_front(level.frontier).hists.size();
+             ++fid)
+        {
+            SplitOutput const mine =
+                scalar_level_feature(level.frontier, fid, level.cfg);
+            if (mine.valid && mine.gain > want.gain)
+            {
+                want = mine;
+            }
+        }
+        REQUIRE(same_split(got, want));
+        ++free_wins;
+    }
+    CHECK(free_wins > 50);
+}
+
+TEST_CASE("HistogramLevelSplitFinder: a cut no node can make is refused under a "
+          "constraint",
+          "[split][level][monotone][edge]")
+{
+    std::mt19937 rng(451);
+    for (int trial = 0; trial < 400; ++trial)
+    {
+        MonotoneLevel level         = random_monotone_level(rng);
+        level.cfg.min_child_hess    = 1e9F;
+        level.cfg.min_gain_to_split = 0.0F;
+        level.cfg.lambda_l2         = 0.0F;
+        level.cfg.monotone_constraints.assign(level.cfg.monotone_constraints.size(),
+                                              trial % 2 == 0 ? +1 : -1);
+        level.directions.assign(level.directions.size(), trial % 3 == 0 ? 0 : +1);
+        REQUIRE_FALSE(
+            HistogramLevelSplitFinder::find(level.frontier, level.cfg, level.directions)
+                .valid);
+    }
+}
+
+TEST_CASE("HistogramLevelSplitFinder: past six constrained levels a level is scored "
+          "unprojected",
+          "[split][level][monotone][edge]")
+{
+    std::mt19937              rng(64);
+    std::vector<size_t> const bins{6, 9};
+    std::vector<SplitInput>   frontier;
+    for (size_t p = 0; p < 64; ++p)
+    {
+        frontier.push_back(random_parent(rng, bins, false));
+    }
+    TreeConfig        cfg{.lambda_l2 = 1.0F, .min_data_in_leaf = 0};
+    SplitOutput const unconstrained = HistogramLevelSplitFinder::find(frontier, cfg);
+    cfg.monotone_constraints        = {+1, -1};
+
+    CHECK(same_split(
+        HistogramLevelSplitFinder::find(frontier, cfg, std::vector<int>(6, +1)),
+        unconstrained));
+    CHECK_FALSE(same_split(HistogramLevelSplitFinder::find(
+                               frontier, cfg, std::vector<int>{+1, +1, +1, +1, +1, 0}),
+                           unconstrained));
+}
 
 TEST_CASE("HistogramLevelSplitFinder: single-parent frontier reproduces node finder",
           "[split][level][single-parent]")

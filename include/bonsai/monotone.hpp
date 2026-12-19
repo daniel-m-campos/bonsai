@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -9,10 +11,40 @@
 namespace bonsai
 {
 
+// The order monotone constraints put on an oblivious tree's leaves; the final
+// projection, the level finder and the device finder all walk it. For 2^D
+// leaves indexed by level outcomes (level 0 the most significant bit, 0 the
+// left child) `order` lists every leaf once in runs of `chain_len`. A run is
+// one chain: the leaves that agree on every free level, ranked so a table is
+// monotone exactly when it is nondecreasing along each run. A -1 level ranks
+// its right child first. With no constrained level every leaf is its own
+// chain. Pinned by the "MonotoneChains" cases in tests/unit/test_monotone.cpp.
+struct LeafChains
+{
+    std::vector<uint32_t> order;
+    size_t                chain_len = 1;
+};
+
+LeafChains monotone_chains(std::span<int const> level_directions);
+
+// How many constrained levels a tree may hold while its next level is still
+// scored on pooled chains. Six keeps a cut's chain at 64 leaves, which a
+// device thread holds on its own stack; deeper, a level is scored unpooled
+// again and the final projection alone enforces the constraint.
+inline constexpr size_t k_scored_monotone_levels = 6;
+inline constexpr size_t k_scored_chain_leaves = size_t{1} << k_scored_monotone_levels;
+
+inline bool scores_chains(std::span<int const> level_directions)
+{
+    return static_cast<size_t>(std::ranges::count_if(level_directions, [](int direction)
+                                                     { return direction != 0; })) <
+           k_scored_monotone_levels;
+}
+
 // Projects an oblivious tree's finished leaf values onto the nearest table
-// that honours every monotone constraint, and is the whole of how the
-// levelwise grower supports them: there is no split veto, so the tree's
-// structure is chosen exactly as it would be unconstrained.
+// that honours every monotone constraint. There is no split veto: the level
+// finder scores each cut on this same projection
+// (HistogramLevelSplitFinder), and this makes the finished table monotone.
 //
 // What it guarantees. `leaf_table` holds 2^D leaves indexed by the bit vector
 // of level outcomes, level 0 the most significant bit and 0 meaning the left
@@ -27,10 +59,10 @@ namespace bonsai
 // What breaks it. Anything that rewrites leaf values after the projection
 // runs: leaf renewal (MAE, Huber, Quantile) does exactly that, so the booster
 // projects again once renewal has finished. `weights` must be parallel to
-// `leaf_table`; pass the per-leaf hessians during growth, since weighted
-// isotonic regression on the Newton step is the constrained minimiser of the
-// second-order objective, and the row counts after renewal, where the leaf
-// values are no longer Newton steps.
+// `leaf_table`; pass each leaf's hessian sum plus lambda_l2 during growth,
+// since isotonic regression on the Newton step under those weights is the
+// constrained minimiser of the regularised second-order objective, and the
+// row counts after renewal, where the leaf values are no longer Newton steps.
 //
 // What it is not. With two or more constrained levels the leaves form a
 // partial order rather than a chain, and this runs isotonic regression along

@@ -1328,6 +1328,61 @@ TEST_CASE("CudaObliviousGrower: monotone +1 forces non-decreasing predictions",
     }
 }
 
+// The device half of INVARIANT level-score-is-the-projected-objective. The
+// chained level kernel pools each candidate's leaves with the arithmetic the
+// host finder uses, so under a constraint both planes choose the same cuts
+// and the trees agree row for row. The scenario's gradients are noise, so
+// nearly every cut on a constrained feature has something to pool.
+TEST_CASE("CudaObliviousGrower: matches CPU under a monotone constraint",
+          "[cuda][grower][monotone]")
+{
+    test::skip_without_cuda("no usable CUDA device");
+    TreeConfig cfg;
+    cfg.max_depth        = 6;
+    cfg.min_data_in_leaf = 1;
+
+    SECTION("one rising feature")
+    {
+        cfg.monotone_constraints = {+1};
+    }
+    SECTION("a falling feature beside a rising one with missing values")
+    {
+        cfg.monotone_constraints = {-1, 0, 0, +1};
+    }
+    SECTION("every feature constrained")
+    {
+        cfg.monotone_constraints = {+1, -1, +1, -1};
+    }
+    SECTION("a hessian floor that leaves nodes unsplit")
+    {
+        cfg.monotone_constraints = {0, +1, -1};
+        cfg.min_child_hess       = 6.0;
+    }
+    SECTION("a hessian floor no node clears")
+    {
+        cfg.monotone_constraints = {+1, 0, -1};
+        cfg.min_child_hess       = 1e9;
+        cfg.lambda_l2            = 0.0F;
+    }
+    SECTION("under lambda_l1")
+    {
+        cfg.monotone_constraints = {+1, 0, -1};
+        cfg.lambda_l1            = 0.5F;
+    }
+    SECTION("past the six levels scored on projected leaves")
+    {
+        cfg.monotone_constraints = {+1, +1, +1, +1};
+        cfg.max_depth            = 8;
+    }
+    SECTION("a frontier wider than one node chunk")
+    {
+        cfg.monotone_constraints = {0, 0, +1};
+        cfg.max_depth            = 10;
+    }
+    require_device_matches_host<ObliviousGrower<CpuHistogramEngine>,
+                                CudaObliviousGrower>(random_scenario(), cfg);
+}
+
 TEST_CASE("cuda_select_device: rejects an out-of-range device id", "[cuda][edge]")
 {
     // Deterministic on every build: the stub throws for any nonzero id, and

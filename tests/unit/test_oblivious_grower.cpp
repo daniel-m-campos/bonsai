@@ -123,9 +123,10 @@ TEST_CASE("ObliviousGrower: rejects constraints it cannot honour at construction
 // INVARIANT: levelwise-monotone-holds
 // A levelwise fit under a monotone constraint produces predictions ordered by
 // that feature, on both the CPU and CUDA engines. The mechanism is a
-// projection of the finished leaf table onto the monotone cone
-// (project_monotone), not a veto during growth, so the tree's structure is
-// whatever the unconstrained search would have chosen.
+// projection of the leaf table onto the monotone cone (project_monotone), not
+// a veto during growth: the finished table is projected, and each level is
+// chosen on the score its own projected table would have, so a cut whose gain
+// the projection takes back is not made.
 TEST_CASE("ObliviousGrower: monotone +1 forces non-decreasing predictions",
           "[grower][oblivious][monotone][invariant]")
 {
@@ -143,16 +144,16 @@ TEST_CASE("ObliviousGrower: monotone +1 forces non-decreasing predictions",
     CHECK(curve[0] <= curve[1]);
     CHECK(curve[1] <= curve[2]);
 
-    SECTION("the structure is the unconstrained one, only the values move")
+    SECTION("a level the projection would undo is not grown")
     {
-        REQUIRE(free_tree.splits().size() == mono_tree.splits().size());
-        for (size_t lvl = 0; lvl < free_tree.splits().size(); ++lvl)
-        {
-            CHECK(free_tree.splits()[lvl].feature_id ==
-                  mono_tree.splits()[lvl].feature_id);
-            CHECK(free_tree.splits()[lvl].threshold ==
-                  mono_tree.splits()[lvl].threshold);
-        }
+        // The first cut, between the second third and the last, rises and
+        // both searches make it. The unconstrained second cut separates the
+        // first third (value +0.75) from the second (-1.5), which a +1
+        // constraint pools straight back; no other cut gains under the
+        // projection either, so the constrained tree stops at one level.
+        REQUIRE(free_tree.splits().size() >= 2);
+        REQUIRE(mono_tree.splits().size() == 1);
+        CHECK(mono_tree.splits()[0].threshold == free_tree.splits()[0].threshold);
     }
 }
 

@@ -1,8 +1,8 @@
 {
-  "clone_windows": 36,
-  "shape_clone_windows": 379,
-  "vocabulary_singletons": 134,
-  "contract_prose_lines": 1680,
+  "clone_windows": 31,
+  "shape_clone_windows": 371,
+  "vocabulary_singletons": 131,
+  "contract_prose_lines": 1740,
   "binding_prose_lines": 458,
   "hardware_leaks": 54
 }

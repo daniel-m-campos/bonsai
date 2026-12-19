@@ -35,14 +35,16 @@ class LevelStep : public TreeStep<EngineT>
         return populated_root(ds_, grad_, hess_, sel, selected_, engine_);
     }
 
-    void open_level(std::vector<SplitInput> const &frontier, LevelOutputs &out)
+    void open_level(std::vector<SplitInput> const &frontier, LevelOutputs &out,
+                    std::span<int const> level_directions = {})
     {
         Phase<&GrowProfiler::find_s> phase;
         out.splits.clear();
         out.child_sums.clear();
         if constexpr (LevelSplitFinder<SplitterT>)
         {
-            SplitOutput const split = SplitterT::find(frontier, config_);
+            SplitOutput const split =
+                SplitterT::find(frontier, config_, level_directions);
             out.splits.assign(frontier.size(), split);
         }
         else if constexpr (ParallelNodeSplitFinder<SplitterT>)
@@ -131,7 +133,8 @@ class LevelStep<EngineT, SplitterT> : public TreeStep<EngineT>
         return root;
     }
 
-    void open_level(std::vector<SplitInput> const &frontier, LevelOutputs &lout)
+    void open_level(std::vector<SplitInput> const &frontier, LevelOutputs &lout,
+                    std::span<int const> level_directions = {})
     {
         Phase<&GrowProfiler::find_s> phase;
         auto                        &out        = lout.splits;
@@ -145,7 +148,8 @@ class LevelStep<EngineT, SplitterT> : public TreeStep<EngineT>
                       std::same_as<SplitterT, HistogramNodeSplitFinder>);
         if constexpr (LevelSplitFinder<SplitterT>)
         {
-            engine_.find_level_split(ds_, config_, current, out, child_sums);
+            engine_.find_level_split(ds_, config_, current, out, child_sums,
+                                     level_directions);
         }
         else
         {

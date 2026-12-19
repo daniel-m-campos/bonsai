@@ -145,7 +145,8 @@ void CudaHistogramEngine::find_level_split(Dataset const & /*ds*/,
                                            TreeConfig const & /*config*/,
                                            std::span<SplitInput const> /*level*/,
                                            std::span<SplitOutput> /*out*/,
-                                           std::span<NodeTotals> /*child_sums*/)
+                                           std::span<NodeTotals> /*child_sums*/,
+                                           std::span<int const> /*level_directions*/)
 {
     throw_unavailable();
 }

@@ -1,10 +1,12 @@
 #include "bonsai/split.hpp"
 #include "bonsai/config/tree_config.hpp"
 #include "bonsai/histogram.hpp"
+#include "bonsai/monotone.hpp"
 #include "bonsai/parallel.hpp"
 #include "bonsai/types.hpp"
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -68,10 +70,17 @@ struct LevelParents
 {
     FrontierInput           frontier;
     std::span<size_t const> populated;
+    std::span<char const>   projected = {};
 
     SplitInput const &front() const
     {
         return frontier[populated.front()];
+    }
+
+    bool scans(feature_id_t fid) const
+    {
+        return front().hists[fid].size() != 0 &&
+               (projected.empty() || projected[fid] == 0);
     }
 };
 
@@ -105,7 +114,7 @@ inline void update_best_for_feature_for_level(LevelParents const &lp, feature_id
 {
     size_t const n_parents = lp.frontier.size();
     size_t const n_bins    = lp.front().hists[fid].prefix_size();
-    if (n_bins == 0)
+    if (n_bins == 0 || !lp.scans(fid))
     {
         return;
     }
@@ -729,7 +738,7 @@ inline LevelGroup level_group(LevelParents const &lp, feature_id_t f0, feature_i
     LevelGroup g;
     for (feature_id_t fid = f0; fid < f1; ++fid)
     {
-        if (lp.front().hists[fid].size() == 0)
+        if (!lp.scans(fid))
         {
             continue;
         }
@@ -1012,17 +1021,188 @@ SplitOutput scan_splittable(SplitInput const &input, TreeConfig const &config)
     return Scan(input, 0, n_features, config);
 }
 
+struct LevelMonotone
+{
+    LeafChains parents;
+    bool       tree_constrained = false;
+};
+
+LevelMonotone level_monotone(std::span<int const> level_directions)
+{
+    return {.parents          = monotone_chains(level_directions),
+            .tree_constrained = has_monotone_constraint(level_directions)};
+}
+
+std::vector<char> projected_features(LevelMonotone const &mono,
+                                     TreeConfig const &config, size_t n_features)
+{
+    std::vector<char> projected(n_features);
+    for (feature_id_t fid = 0; fid < n_features; ++fid)
+    {
+        projected[fid] = static_cast<char>(mono.tree_constrained ||
+                                           monotone_constraint_of(config, fid) != 0);
+    }
+    return projected;
+}
+
+struct FrontierFeature
+{
+    std::vector<HistCell>  prefix;
+    std::vector<HistCell>  totals;
+    std::vector<HistCell>  missing;
+    std::vector<ScoreLeaf> low;
+    std::vector<ScoreLeaf> high;
+    size_t                 n_bins       = 0;
+    size_t                 n_dirs       = 1;
+    double                 parent_score = 0.0;
+
+    void stage(LevelParents const &lp, feature_id_t fid, size_t chain_len)
+    {
+        size_t const n_parents = lp.frontier.size();
+        n_bins                 = lp.front().hists[fid].prefix_size();
+        n_dirs                 = missing_anywhere(lp, fid) ? 2 : 1;
+        prefix.assign(n_parents * n_bins, HistCell{});
+        totals.assign(n_parents, HistCell{});
+        missing.assign(n_parents, HistCell{});
+        low.resize(2 * chain_len);
+        high.resize(chain_len);
+        for (size_t const p : lp.populated)
+        {
+            auto const &hist = lp.frontier[p].hists[fid];
+            totals[p] = hist.fill_prefix(std::span(prefix).subspan(p * n_bins, n_bins));
+            missing[p] = hist.missing();
+        }
+    }
+
+    ChildLeaves children(size_t p, size_t b, bool default_left,
+                         TreeConfig const &config) const
+    {
+        HistCell const &left = prefix[(p * n_bins) + b];
+        auto const      s =
+            split_sums_at(left.sum_grad, left.sum_hess, missing[p],
+                          totals[p].sum_grad - missing[p].sum_grad,
+                          totals[p].sum_hess - missing[p].sum_hess, default_left);
+        return child_leaves({.gL = s.gL, .hL = s.hL, .gR = s.gR, .hR = s.hR},
+                            config.lambda_l1, config.lambda_l2, config.min_child_hess);
+    }
+};
+
+double projected_parent_score(FrontierFeature &feature, LeafChains const &parents,
+                              TreeConfig const &config)
+{
+    double   total = 0.0;
+    uint32_t top   = 0;
+    for (size_t k = 0; k < parents.order.size(); ++k)
+    {
+        HistCell const &node = feature.totals[parents.order[k]];
+        top                  = pool_leaf(feature.low.data(), top,
+                                         score_leaf(node.sum_grad, node.sum_hess, config.lambda_l1,
+                                                    config.lambda_l2));
+        if ((k + 1) % parents.chain_len == 0)
+        {
+            total += pool_score(feature.low.data(), top);
+            top = 0;
+        }
+    }
+    return total;
+}
+
+double projected_gain(FrontierFeature &feature, LeafChains const &parents, size_t b,
+                      bool default_left, int direction, TreeConfig const &config)
+{
+    CutChains chains{.low = feature.low.data(), .high = feature.high.data()};
+    double    total = 0.0;
+    for (size_t k = 0; k < parents.order.size(); ++k)
+    {
+        chains.push(feature.children(parents.order[k], b, default_left, config),
+                    direction);
+        if ((k + 1) % parents.chain_len == 0)
+        {
+            total += chains.finish();
+        }
+    }
+    return chains.any_feasible ? total - feature.parent_score : 0.0;
+}
+
+void update_best_for_projected_feature(LevelParents const  &lp,
+                                       LevelMonotone const &mono, feature_id_t fid,
+                                       TreeConfig const &config, SplitOutput &best)
+{
+    if (lp.front().hists[fid].size() == 0)
+    {
+        return;
+    }
+    static thread_local FrontierFeature feature;
+    feature.stage(lp, fid, mono.parents.chain_len);
+    int const direction  = monotone_constraint_of(config, fid);
+    feature.parent_score = projected_parent_score(feature, mono.parents, config);
+    for (size_t b = 0; b < feature.n_bins; ++b)
+    {
+        for (size_t d = 0; d < feature.n_dirs; ++d)
+        {
+            bool const default_left = d == 0;
+            update_best(best,
+                        projected_gain(feature, mono.parents, b, default_left,
+                                       direction, config),
+                        fid, static_cast<bin_id_t>(b), default_left, config);
+        }
+    }
+}
+
+SplitOutput scan_level_projected(LevelParents const &lp, LevelMonotone const &mono,
+                                 TreeConfig const &config)
+{
+    std::vector<SplitOutput> per_feature(lp.projected.size());
+    parallel::for_each_index(lp.projected.size(),
+                             [&](size_t fid)
+                             {
+                                 if (lp.projected[fid] != 0)
+                                 {
+                                     update_best_for_projected_feature(
+                                         lp, mono, static_cast<feature_id_t>(fid),
+                                         config, per_feature[fid]);
+                                 }
+                             });
+    return reduce_in_feature_order(per_feature);
+}
+
+SplitOutput lower_feature_on_tie(SplitOutput const &a, SplitOutput const &b)
+{
+    if (!a.valid || !b.valid)
+    {
+        return a.valid ? a : b;
+    }
+    if (a.gain != b.gain)
+    {
+        return a.gain > b.gain ? a : b;
+    }
+    return a.feature_id <= b.feature_id ? a : b;
+}
+
 using LevelScan = SplitOutput (&)(LevelParents const &, TreeConfig const &);
 
 SplitOutput scan_populated(FrontierInput frontier, TreeConfig const &config,
-                           LevelScan scan)
+                           std::span<int const> level_directions, LevelScan scan)
 {
     std::vector<size_t> const populated = populated_parents(frontier);
     if (populated.empty())
     {
         return {};
     }
-    return scan({.frontier = frontier, .populated = populated}, config);
+    if (!has_monotone_constraint(config.monotone_constraints) ||
+        !scores_chains(level_directions))
+    {
+        return scan({.frontier = frontier, .populated = populated}, config);
+    }
+    assert(frontier.size() == size_t{1} << level_directions.size());
+    LevelMonotone const     mono = level_monotone(level_directions);
+    std::vector<char> const projected =
+        projected_features(mono, config, frontier[populated.front()].hists.size());
+    LevelParents const lp{
+        .frontier = frontier, .populated = populated, .projected = projected};
+    SplitOutput const unprojected =
+        mono.tree_constrained ? SplitOutput{} : scan(lp, config);
+    return lower_feature_on_tie(unprojected, scan_level_projected(lp, mono, config));
 }
 
 } // namespace
@@ -1068,18 +1248,21 @@ void HistogramNodeSplitFinder::find_parallel(std::span<SplitInput const> nodes,
     }
 }
 
-SplitOutput HistogramLevelSplitFinder::find(FrontierInput     frontier,
-                                            TreeConfig const &config)
+SplitOutput HistogramLevelSplitFinder::find(FrontierInput        frontier,
+                                            TreeConfig const    &config,
+                                            std::span<int const> level_directions)
 {
-    return scan_populated(frontier, config,
+    return scan_populated(frontier, config, level_directions,
                           lanes_available() ? scan_level_by_group
                                             : scan_level_by_feature);
 }
 
-SplitOutput HistogramLevelSplitFinder::find_by_feature(FrontierInput     frontier,
-                                                       TreeConfig const &config)
+SplitOutput
+HistogramLevelSplitFinder::find_by_feature(FrontierInput        frontier,
+                                           TreeConfig const    &config,
+                                           std::span<int const> level_directions)
 {
-    return scan_populated(frontier, config, scan_level_by_feature);
+    return scan_populated(frontier, config, level_directions, scan_level_by_feature);
 }
 
 } // namespace bonsai

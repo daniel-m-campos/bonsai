@@ -83,14 +83,15 @@ void project_monotone_leaves(std::vector<SplitInputT> const   &frontier,
     {
         return;
     }
-    std::vector<float> hessians;
-    hessians.reserve(frontier.size());
+    std::vector<float> weights;
+    weights.reserve(frontier.size());
     for (auto const &leaf : frontier)
     {
-        hessians.push_back(static_cast<float>(leaf.totals().sum_hess));
+        weights.push_back(
+            static_cast<float>(leaf.totals().sum_hess + config.lambda_l2));
     }
     project_monotone(monotone_levels(level_splits, config.monotone_constraints),
-                     hessians, leaf_table);
+                     weights, leaf_table);
 }
 
 using interaction_groups = std::vector<std::vector<feature_id_t>>;
@@ -616,7 +617,8 @@ auto ObliviousGrower<EngineT, SplitterT>::grow(Dataset const &ds, floats_view gr
     size_t depth = 0;
     while (depth < config().max_depth)
     {
-        step.open_level(frontier, level_out);
+        step.open_level(frontier, level_out,
+                        monotone_levels(level_splits, config().monotone_constraints));
         SplitOutput const split = level_out.splits.front();
         if (!split.valid)
         {
