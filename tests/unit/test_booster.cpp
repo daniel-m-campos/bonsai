@@ -27,9 +27,16 @@
 #include "bonsai/row_view.hpp"
 #include "bonsai/sampler.hpp"
 #include "bonsai/types.hpp"
+#include "test_booster_helpers.hpp"
 #include "test_grower_helpers.hpp"
 
 using namespace bonsai; // NOLINT
+using test::make_dataset;
+using test::RawFeatures;
+using test::separable_3class_batch;
+using test::separable_batch;
+using test::separable_binary_batch;
+using test::to_raw;
 
 namespace
 {
@@ -47,60 +54,6 @@ template <typename G> using MseBooster = Booster<MSEObjective, G, AllRowsSampler
 
 template <typename G>
 using LogLossBooster = Booster<LogLossObjective, G, AllRowsSampler>;
-
-detail::ColumnBatch separable_batch()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {-1.0F, -1.0F, +1.0F, +1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-detail::ColumnBatch separable_binary_batch()
-{
-    return detail::ColumnBatch{
-        .features      = {{0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-}
-
-Dataset make_dataset(detail::ColumnBatch const &batch)
-{
-    BinMappers const mappers = BinMappers::fit(batch, {});
-    return Dataset::bin(batch, mappers, {});
-}
-
-// Owning row-major copy of ColumnBatch.features (column-major) + mdspan view.
-struct RawFeatures
-{
-    std::vector<float> data;
-    size_t             n_rows;
-    size_t             n_features;
-    features_view      view() const
-    {
-        return features_view{data.data(), n_rows, n_features};
-    }
-};
-
-RawFeatures to_raw(detail::ColumnBatch const &batch)
-{
-    size_t const       n_features = batch.features.size();
-    size_t const       n_rows     = n_features == 0 ? 0 : batch.features[0].size();
-    std::vector<float> data(n_rows * n_features);
-    for (size_t f = 0; f < n_features; ++f)
-    {
-        for (size_t r = 0; r < n_rows; ++r)
-        {
-            data[(r * n_features) + f] = batch.features[f][r];
-        }
-    }
-    return RawFeatures{
-        .data = std::move(data), .n_rows = n_rows, .n_features = n_features};
-}
 
 // Predict inputs for `separable_batch`: rows 0,1 take a value strictly below
 // the inner cut, rows 2,3 strictly above. Avoids hitting any cut value so the
@@ -429,14 +382,9 @@ TEST_CASE("Booster: a monotone oblivious renewal reprojects on the host",
 TEST_CASE("MulticlassBooster: class priors count each row by its weight",
           "[booster][multiclass][weights]")
 {
-    Config cfg              = tiny_cfg();
-    cfg.objective.n_classes = 3;
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.5F, 0.6F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F, 2.0F, 2.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
+    Config cfg                = tiny_cfg();
+    cfg.objective.n_classes   = 3;
+    detail::ColumnBatch batch = separable_3class_batch();
     auto const priors_under = [&](std::vector<float> labels, std::vector<float> weights)
     {
         batch.labels  = std::move(labels);
@@ -1084,14 +1032,9 @@ TEST_CASE("Booster: predict_at, staged, and leaf predictions are consistent",
 TEST_CASE("MulticlassBooster: predict_leaf fills one column per tree",
           "[booster][multiclass][predict_extras]")
 {
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.5F, 0.6F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F, 2.0F, 2.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    Dataset const train = make_dataset(batch);
-    auto const    raw   = to_raw(batch);
+    detail::ColumnBatch batch = separable_3class_batch();
+    Dataset const       train = make_dataset(batch);
+    auto const          raw   = to_raw(batch);
 
     Config cfg              = tiny_cfg();
     cfg.objective.n_classes = 3;
@@ -1163,14 +1106,9 @@ TEMPLATE_LIST_TEST_CASE("Booster: a same-sized view of other rows refills the ro
 TEST_CASE("MulticlassBooster: separable 3-class data reaches perfect accuracy",
           "[booster][multiclass]")
 {
-    detail::ColumnBatch batch{
-        .features      = {{0.0F, 0.1F, 0.5F, 0.6F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 1.0F, 1.0F, 2.0F, 2.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    Dataset const train = make_dataset(batch);
-    auto const    raw   = to_raw(batch);
+    detail::ColumnBatch batch = separable_3class_batch();
+    Dataset const       train = make_dataset(batch);
+    auto const          raw   = to_raw(batch);
 
     Config cfg                       = tiny_cfg();
     cfg.objective.n_classes          = 3;
