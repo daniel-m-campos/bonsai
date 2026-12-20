@@ -30,7 +30,7 @@ so leaves with $|G| \le \alpha$ are exactly zero (sparsity), and everything else
 - **L1/L2**: `l1_thresholded`, the four-argument `score`, and `bounded_leaf_weight` in [`include/bonsai/split.hpp`](../../include/bonsai/split.hpp). The same three functions serve the finders and the growers, so gain and leaf values can't disagree about the penalty.
 - **feature_fraction** (default 1.0): each tree trains on a random subset of the features, which decorrelates trees. A strong feature can be missing from some trees. `feature_sample` in [`include/bonsai/grower.hpp`](../../include/bonsai/grower.hpp) draws the subset for each tree. The draw is seeded from `booster.random_seed` together with `tree.feature_seed`. The finders skip the features a tree did not draw.
 - **Monotone**: two touch points on the node-splitting growers (depthwise, leafwise). Levelwise (one shared split per level) takes a different route, described below.
-    - Rejection: the candidate loop in [`src/split.cpp`](../../src/split.cpp) skips a split when $\text{mc} \cdot (w_R - w_L) < 0$, using *bounded* child weights.
+    - Rejection: the candidate loop in [`src/split.cpp`](../../src/split.cpp) skips a split when $\text{mc} \cdot (w_R - w_L) < 0$, using *bounded* child weights. A split that survives is scored on its unbounded children. XGBoost and LightGBM score it at the bounded values instead, and matched fits show no gap for that to close ([decision 184](../decisions.md#184-the-node-growers-do-not-score-a-constrained-split-at-its-clamped-child-values-declined-by-measurement)).
     - Propagation: `propagate_monotone_bounds` in `src/grower_impl.hpp` sets the midpoint of the two child weights as a bound through `SplitInput::lo/hi`. For mc = +1 the left child gets an upper bound and the right child a lower bound. For mc = -1 the two bounds swap sides. `finalize_as_leaf` clamps leaf values into the bounds.
     - Config: `tree.monotone_constraints = [1, 0, -1, ...]` (or `--set tree.monotone_constraints=1,0,-1`).
     - Python: the key also takes a mapping by feature name, `{"age": 1, "debt": -1}`. The Python layer resolves it against the training data's feature names and passes the core the same positional list. Features the mapping omits are free (0). A name the data does not carry raises, listing the offenders.
@@ -162,6 +162,16 @@ It pays where early trees commit to something later rounds cannot take back, and
 | `+1` MedInc, `+1` AveRooms, `-1` AveOccup | 0.8198 | **0.8322** | 0.8319 |
 
 A constrained fit gains on every split and an unconstrained one does not move, so treat it as a knob to try beside a monotone constraint, not a default.
+
+The node-splitting growers gain more, given the rounds to show it. Depthwise at depth 6 and leafwise at 31 leaves on the same data, each arm read at its best round of 1,000:
+
+| constraint | depthwise, rate 0 | depthwise, rate 0.01 | leafwise, rate 0 | leafwise, rate 0.01 |
+|---|---|---|---|---|
+| none | 0.8461 | 0.8486 | 0.8473 | **0.8550** |
+| `+1` MedInc | 0.8292 | 0.8502 | 0.8319 | **0.8557** |
+| `+1` MedInc, `+1` AveRooms, `-1` AveOccup | 0.8210 | 0.8533 | 0.8241 | **0.8552** |
+
+A constrained fit at rate 0.01 reads as well as an unconstrained one here, and a learning rate four times smaller over four times the rounds recovers 0.002 of the gain, so the learning rate does not stand in for the rate. Three things to know before trying it. It needs rounds: the plain constrained fit peaks near round 400 and the shrunk one is still rising at 1,000, so a fit of a few hundred rounds sees part of the gain or none. More is not better: rate 0.03 gives most of it back. And it is not free everywhere: on a synthetic target with little noise every unconstrained fit lost 0.003 to 0.007, so read it on held-out data ([decision 184](../decisions.md#184-the-node-growers-do-not-score-a-constrained-split-at-its-clamped-child-values-declined-by-measurement) has the other datasets).
 
 **It is a penalty on the distance from the initial score.** The shrink step is $\tilde F = F - \eta s\,(F - b)$, one gradient step of size $\eta$ on $\tfrac{s}{2}(F - b)^2$, which is why the factor carries the learning rate. Plain boosting under squared error runs toward the training target $y$ at any learning rate. A shrunk fit settles short of it: with a tree that fits its residuals exactly, at $b + (y - b) / (1 + s - s\eta)$, which is the ridge answer $b + (y - b)/(1 + s)$ as the learning rate goes to 0. The learning rate sets how fast a fit moves and the rate sets where it stops. One row followed by hand at rate 0.4 and learning rate 0.5 (a factor of 0.8), from an initial score of 0 toward a target of 10:
 
