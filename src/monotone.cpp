@@ -132,11 +132,10 @@ void project_monotone(std::span<int const>   level_directions,
     {
         return;
     }
-    LeafChains const                chains = monotone_chains(level_directions);
-    std::span<uint32_t const> const order{chains.order};
-    for (size_t begin = 0; begin < order.size(); begin += chains.chain_len)
+    LeafChains const chains = monotone_chains(level_directions);
+    for (size_t c = 0; c < chains.size(); ++c)
     {
-        isotonic(order.subspan(begin, chains.chain_len), weights, leaf_table);
+        isotonic(chains[c], weights, leaf_table);
     }
 }
 

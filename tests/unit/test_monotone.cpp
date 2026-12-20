@@ -73,18 +73,7 @@ double table_objective(LeafDraw const &draw)
 double pooled_objective(LeafChains const &chains, std::span<ScoreLeaf const> leaves)
 {
     std::vector<ScoreLeaf> stack(chains.chain_len);
-    double                 total = 0.0;
-    uint32_t               top   = 0;
-    for (size_t k = 0; k < chains.order.size(); ++k)
-    {
-        top = pool_leaf(stack.data(), top, leaves[chains.order[k]]);
-        if ((k + 1) % chains.chain_len == 0)
-        {
-            total += pool_score(stack.data(), top);
-            top = 0;
-        }
-    }
-    return total;
+    return chains_score(chains, stack, [&](uint32_t leaf) { return leaves[leaf]; });
 }
 
 } // namespace
