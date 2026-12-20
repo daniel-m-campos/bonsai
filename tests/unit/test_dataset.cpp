@@ -796,7 +796,7 @@ detail::ColumnBatch two_block_batch(size_t n, size_t n_features)
         {
             // Distinct per (row, feature) within a byte, so a cell read from
             // the wrong block compares unequal instead of coincidentally
-            // matching a neighbour.
+            // matching a neighbor.
             batch.features[f][r] = static_cast<float>((r * 7 + f * 13) % 251);
         }
     }

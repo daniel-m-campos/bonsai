@@ -121,7 +121,7 @@ STOCK_ORDER = ("HIGH", "MEDIUM", "LOW")
 # a cpu flavor has no per-region stock reading, and an unpinned create is
 # refused only once every region is. cpu5g is the general-purpose CPU5 flavor
 # at 4GB of RAM per vCPU, which covers both cpu cells with room to spare; the
-# later rungs are the compute-optimised CPU5 and the CPU3 pair, where three
+# later rungs are the compute-optimized CPU5 and the CPU3 pair, where three
 # release refreshes landed by hand once cpu5g was out of stock everywhere.
 CPU_FLAVORS = ("cpu5g", "cpu5c", "cpu3c", "cpu3g")
 CPU_VCPU = 16

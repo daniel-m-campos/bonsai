@@ -1,6 +1,6 @@
 """Hold the docs palette to a contrast floor.
 
-The site's two colour schemes live in docs/stylesheets/bonsai.css as role
+The site's two color schemes live in docs/stylesheets/bonsai.css as role
 tokens (`--bz-ink`, `--bz-ground`, ...). A scheme is a claim that text on
 every surface stays legible, and this script is the test behind that claim:
 it reads the token blocks straight from the stylesheet, computes WCAG 2
@@ -75,7 +75,7 @@ def scheme_tokens(css: str, scheme: str) -> dict[str, str]:
 
 
 def wcag_contrast(fg: str, bg: str) -> float:
-    """WCAG 2 contrast ratio between two hex colours."""
+    """WCAG 2 contrast ratio between two hex colors."""
     lighter, darker = sorted((_luminance(fg), _luminance(bg)), reverse=True)
     return (lighter + 0.05) / (darker + 0.05)
 
@@ -127,8 +127,8 @@ def _channel(value: int) -> float:
     return (value / 255) ** 2.4
 
 
-def _luminance(hex_colour: str) -> float:
-    r, g, b = (int(hex_colour[i : i + 2], 16) for i in (1, 3, 5))
+def _luminance(hex_color: str) -> float:
+    r, g, b = (int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
     return 0.2126729 * _channel(r) + 0.7151522 * _channel(g) + 0.0721750 * _channel(b)
 
 

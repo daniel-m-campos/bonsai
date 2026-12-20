@@ -61,7 +61,7 @@ class Strategy:
 
 
 # What each library offers. A cell naming a strategy a library lacks becomes
-# the refusal row described above, not a duplicate of its only behaviour.
+# the refusal row described above, not a duplicate of its only behavior.
 _STRATEGIES = {
     "bonsai": (Strategy.VIEW, Strategy.COPY),
     "lgbm": (Strategy.VIEW,),
@@ -143,7 +143,7 @@ def _fold_loop(folds, y, fit, predict):
     """Every arm's fold loop, so all four are timed by the same code.
 
     Not only to save the repetition: an arm that framed its own timers
-    could measure a different span than its neighbour and the comparison
+    could measure a different span than its neighbor and the comparison
     would silently stop being one. `fit` takes the train row ids and
     returns a model; `predict` takes that model and the test row ids.
     """

@@ -151,7 +151,7 @@ ScenarioInputs regression(size_t rows, size_t features)
                       .hess  = std::vector<float>(n, 1.0F),
                       .rows  = iota_rows(n)};
     // The label is a feature-weighted sum whose mean grows with the feature
-    // count, so the gradient is centred and scaled the way a base score
+    // count, so the gradient is centered and scaled the way a base score
     // would, or a wide draw's split gains cancel in float.
     float const mean = std::accumulate(batch.labels.begin(), batch.labels.end(), 0.0F) /
                        static_cast<float>(n);

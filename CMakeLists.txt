@@ -208,7 +208,7 @@ if(BONSAI_CUDA)
         -Wno-unknown-cuda-version
         # Target flags come last, overriding the directory-level
         # -ffp-contract=off: fma is the native device op, and the histogram
-        # fill quantises each visit with one power-of-two multiply, which
+        # fill quantizes each visit with one power-of-two multiply, which
         # no contraction can reach.
         -ffp-contract=fast)
     target_include_directories(bonsai_cuda_kernels PRIVATE ${CMAKE_SOURCE_DIR}/include)

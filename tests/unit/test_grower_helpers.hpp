@@ -209,7 +209,7 @@ inline ScenarioInputs two_value_pair()
 
 // Two features, eight rows, two rows per (f0, f1) quadrant: rows 0,1 are
 // (lo,lo), rows 2,3 (lo,hi), rows 4,5 (hi,lo), rows 6,7 (hi,hi). f1 wins the
-// root (sums of 11 either side, f0's contributions cancelling) and each f1
+// root (sums of 11 either side, f0's contributions canceling) and each f1
 // child then has an equal-gain f0 split, so a leaf budget meets the
 // tie-break. Every value is distinct so the binner gives each its own bin.
 inline ScenarioInputs quadrant_8row()

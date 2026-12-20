@@ -48,7 +48,7 @@ Per-tree shape and regularization, the primary overfitting controls.
 | [`min_child_hess`](#tree.min_child_hess){ #tree.min_child_hess .bz-param } | float | `1.0` | Minimum hessian each child of a split must hold, or the candidate is rejected. Under squared error a row weighs 1, so this counts rows. |
 | [`min_data_in_leaf`](#tree.min_data_in_leaf){ #tree.min_data_in_leaf .bz-param } | integer | `20` | Rows a node needs to split at all, twice this value. It gates the node, not the child: min_child_hess is the per-child floor. |
 | [`min_gain_to_split`](#tree.min_gain_to_split){ #tree.min_gain_to_split .bz-param } | float | `0.0` | Minimum loss reduction to accept a split. Raising it prunes low-value splits and shrinks trees, curbing overfitting. |
-| [`monotone_constraints`](#tree.monotone_constraints){ #tree.monotone_constraints .bz-param } | list | `[]` | Per-feature monotone direction: +1 increasing, -1 decreasing, 0 free. Forces predictions to respect known monotonic relationships. Honoured by every grower. |
+| [`monotone_constraints`](#tree.monotone_constraints){ #tree.monotone_constraints .bz-param } | list | `[]` | Per-feature monotone direction: +1 increasing, -1 decreasing, 0 free. Forces predictions to respect known monotonic relationships. Honored by every grower. |
 
 ## sampler
 

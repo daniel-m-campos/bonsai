@@ -220,7 +220,7 @@ The level plane fills a level's smaller children in one call and derives each la
 
 ### level-finder-reads-own-feature-totals
 
-The level finder reads each parent's right side and parent score from the feature's own histogram, so a feature whose float cells sum differently from its neighbours offers no phantom cut on an empty side.
+The level finder reads each parent's right side and parent score from the feature's own histogram, so a feature whose float cells sum differently from its neighbors offers no phantom cut on an empty side.
 
 - enforced by: [`HistogramLevelSplitFinder: scores each feature against its own totals`](../tests/unit/test_split_level.cpp)
 
@@ -250,9 +250,9 @@ A levelwise fit under a monotone constraint produces predictions ordered by that
 
 ### levelwise-rejects-interaction-constraints
 
-The levelwise (oblivious) grower rejects interaction constraints at construction rather than silently ignoring them, on both the CPU and CUDA engines: the throw is in the shared template, so an engine cannot opt out of it. Monotone constraints are honoured rather than rejected, by project_monotone; interaction constraints have no equivalent projection, because they constrain which features may share a path rather than how leaf values are ordered.
+The levelwise (oblivious) grower rejects interaction constraints at construction rather than silently ignoring them, on both the CPU and CUDA engines: the throw is in the shared template, so an engine cannot opt out of it. Monotone constraints are honored rather than rejected, by project_monotone; interaction constraints have no equivalent projection, because they constrain which features may share a path rather than how leaf values are ordered.
 
-- enforced by: [`ObliviousGrower: rejects constraints it cannot honour at construction`](../tests/unit/test_oblivious_grower.cpp)
+- enforced by: [`ObliviousGrower: rejects constraints it cannot honor at construction`](../tests/unit/test_oblivious_grower.cpp)
 
 ### lone-totals-fill-matches-lone-fill
 

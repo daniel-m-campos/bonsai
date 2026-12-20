@@ -400,7 +400,7 @@ def run_catboost(spec, X, y, Xte, yte) -> dict:
     """Fit/predict one cell with catboost at the shared knobs.
 
     An eval-mode cell passes eval_set to fit; the patience translation and
-    CatBoost's shrink-on-eval-set behaviour both live in
+    CatBoost's shrink-on-eval-set behavior both live in
     params.catboost_early_stop. On a stop the model is shrunk to its best
     iteration, so tree_count_ is the retained round count and predict()
     already uses it.

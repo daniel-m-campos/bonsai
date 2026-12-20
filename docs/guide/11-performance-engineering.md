@@ -26,7 +26,7 @@ The model also yields a **floor**: with every feasible node on device, $T \geq$ 
 
 ## The campaign, replayed as moves
 
-Every row is a real decision from [decisions.md](../decisions.md) or, where labelled PR, a pull request; the deltas are same-pod measurements.
+Every row is a real decision from [decisions.md](../decisions.md) or, where labeled PR, a pull request; the deltas are same-pod measurements.
 
 | move | change on the graph | priced | measured |
 |---|---|---|---|

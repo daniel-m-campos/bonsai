@@ -414,7 +414,7 @@ run_spec() {
 }
 
 # The CPU-cap gate. The spec's thread count is the published claim, so it is
-# never adapted: either the container can honour it or the axis fails and is
+# never adapted: either the container can honor it or the axis fails and is
 # re-run on a bigger rental. Sizing is the driver's job; this asserts that the
 # rental is what the driver thinks it bought.
 run_cpu_axis() {

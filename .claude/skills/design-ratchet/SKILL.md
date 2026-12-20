@@ -53,7 +53,7 @@ Two tests hold a seam at its altitude. Containment: the vocabulary of one regime
 
 ## Admit a concept
 
-A new word in a public name earns its place only by passing one of two tests, in the spirit of the comment lint's tags: a rule that distinguishes it from its nearest neighbour concept, or a measurement in which the neighbour loses. Decision 116 is the template for the second (a type versus a value, ceiling measured at zero, the simpler concept kept) and decision 74 for the first. A word with neither is a metaphor, and the plain noun that already exists replaces it. Record the verdict in `docs/decisions.md` with the rejected alternative and a reopener, so the argument is had once.
+A new word in a public name earns its place only by passing one of two tests, in the spirit of the comment lint's tags: a rule that distinguishes it from its nearest neighbor concept, or a measurement in which the neighbor loses. Decision 116 is the template for the second (a type versus a value, ceiling measured at zero, the simpler concept kept) and decision 74 for the first. A word with neither is a metaphor, and the plain noun that already exists replaces it. Record the verdict in `docs/decisions.md` with the rejected alternative and a reopener, so the argument is had once.
 
 ## Re-pin only on purpose
 

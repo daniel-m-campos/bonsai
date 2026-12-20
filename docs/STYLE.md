@@ -31,12 +31,12 @@ A claim that fails both tests is either rationale (decisions.md) or teaching (gu
 // INVARIANT: levelwise-rejects-interaction-constraints
 // The levelwise grower rejects interaction constraints at construction
 // rather than silently ignoring them.
-TEST_CASE("ObliviousGrower: rejects constraints it cannot honour", "[...][invariant]")
+TEST_CASE("ObliviousGrower: rejects constraints it cannot honor", "[...][invariant]")
 ```
 
 The marker names the contract, the comment states it, the assertions hold it true, and `scripts/render_invariants.py` collects all three. Python tests use `# INVARIANT: <id>` above the `def`.
 
-Some contracts genuinely cannot be tested: build flags, packaging matrices, claims about nondeterminism, and decisions. Those are hand-written in `docs/invariants.src.md` and render into a section labelled as asserted, so nobody mistakes a stated promise for a guarded one. That section is also the backlog: a testable claim sitting there is one test away from being enforced.
+Some contracts genuinely cannot be tested: build flags, packaging matrices, claims about nondeterminism, and decisions. Those are hand-written in `docs/invariants.src.md` and render into a section labeled as asserted, so nobody mistakes a stated promise for a guarded one. That section is also the backlog: a testable claim sitting there is one test away from being enforced.
 
 Never edit `docs/invariants.md`. It is generated, and `docs-check` fails on drift.
 
