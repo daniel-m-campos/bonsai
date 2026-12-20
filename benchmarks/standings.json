@@ -9,7 +9,7 @@
     "refreshed_for": "2.11.0",
     "as_of_decision": 170,
     "companion": "parity-2026-11.jsonl",
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -18,14 +18,14 @@
     "ab": "ab-gpu-2.11.0.jsonl",
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   },
@@ -37,7 +37,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 104,
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -45,14 +45,14 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   },
@@ -64,7 +64,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 104,
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -72,14 +72,14 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   },
@@ -122,7 +122,7 @@
     "plane": "gpu",
     "refreshed_for": "2.12.0",
     "as_of_decision": 104,
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -130,14 +130,14 @@
     },
     "carried_forward": {
       "measured_at": "14a888e0e8c25353a547b0d8c0c0f7deddf2fefa",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   },
@@ -149,7 +149,7 @@
     "refreshed_for": "2.11.0",
     "as_of_decision": 92,
     "sha_partial": true,
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -157,8 +157,8 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64, where a split is the same bits at either width; this axis reports the quality of the models and none of the three changes a model: the host model hashes are equal at 78a02129 and 8a00306a on all three growers on an M2, a Xeon 6952P and an EPYC 9575F running the AVX-512 kernel print the same three, and 21 models across seven objectives are byte-equal",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate; this axis reports the quality of the models and neither change moves one: the host model hashes are equal at 8a00306a and 5298f8f5 on all three growers on an M2, the x86-64 Linux and arm64 macOS hash jobs read both pull requests equal to main, and 21 models across seven objectives are byte-equal",
       "evidence": {
         "kind": "model-hash",
         "grower": "depthwise",
@@ -175,7 +175,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 129,
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -183,14 +183,14 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   },
@@ -202,7 +202,7 @@
     "plane": "gpu",
     "as_of_decision": 130,
     "refreshed_for": "2.11.0",
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -210,23 +210,23 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   },
   "code": {
     "file": "code-metrics-2026-12.jsonl",
-    "sha": "8a00306ad34c325d2ace62406dee651671420018",
+    "sha": "5298f8f5ea0a006582a95cb33b528b89ab170686",
     "host": null,
     "date": null,
-    "refreshed_for": "2.12.2",
+    "refreshed_for": "2.13.0",
     "as_of_decision": 92,
     "sha_partial": true
   },
@@ -238,7 +238,7 @@
     "plane": "gpu",
     "refreshed_for": "2.11.0",
     "as_of_decision": 108,
-    "hash_set": "16441ed09c915c6a",
+    "hash_set": "e88fd8c6a0c12853",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -246,14 +246,14 @@
     },
     "carried_forward": {
       "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "8a00306a",
-      "reason": "the three source changes since 2.12.1 order the host leaf renewal by leaf size, add a chunk-taking team loop beside the existing one, and scan the host node finder's lanes in AVX-512 on x86-64; a device fit finds its splits on the device and reaches the host renewal only for an oblivious tree under a monotone constraint, which this axis does not run; a device fit is byte-identical at the tree of 78a02129 and at 8a00306a on all three device growers, three runs each",
+      "stamped_at": "5298f8f5",
+      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
         "before": "e1a5391a7beea349",
         "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per sha"
+        "host": "Jetson Orin Nano, one CUDA build per tree"
       }
     }
   }
