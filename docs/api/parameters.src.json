@@ -10,6 +10,9 @@
     "early_stopping_rounds": 0,
     "learning_rate": 0.05,
     "log_intervals": 0,
+    "model_shrink_init": false,
+    "model_shrink_mode": "constant",
+    "model_shrink_rate": 0.0,
     "n_iters": 100,
     "random_seed": 42
   },

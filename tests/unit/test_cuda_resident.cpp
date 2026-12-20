@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
@@ -1296,5 +1297,128 @@ TEST_CASE("CudaGrowers: three fits of one dataset serialize to identical bytes",
     SECTION("leafwise")
     {
         require_reproducible<CudaLeafwiseGrower>(leaf_cfg(), data);
+    }
+}
+
+namespace
+{
+
+struct ShrinkArm
+{
+    char const *mode;
+    float       rate;
+    bool        init;
+};
+
+Config shrunk(Config cfg, ShrinkArm const &arm)
+{
+    cfg.booster_config.model_shrink_rate = arm.rate;
+    cfg.booster_config.model_shrink_mode = arm.mode;
+    cfg.booster_config.model_shrink_init = arm.init;
+    return cfg;
+}
+
+// The resident fit against its host-objective twin under `arm`, and proof the
+// arm did shrink: the same fit at rate 0 predicts something else.
+template <typename BoosterT>
+void require_shrunk_paths_agree(Config const &cfg, ShrinkArm const &arm,
+                                RegData const &data)
+{
+    auto const both = fit_both_paths<BoosterT>(arm.mode, shrunk(cfg, arm), data, 40);
+    require_paths_agree(both, data.y, 1e-4, 2e-2F);
+    auto const plain = fit_predict<BoosterT>(cfg, data, 40, false);
+    REQUIRE(max_abs_diff(plain, both.res) > 0.05F);
+}
+
+} // namespace
+
+// INVARIANT: device-shrinkage-matches-host
+// Model shrinkage scales the scores the device holds with one kernel whose
+// arithmetic is the host's, anchor + factor * (score - anchor), before the
+// round's gradients. So a resident fit at a nonzero rate agrees with the same
+// fit under the host objective on every device plane, in both modes, with the
+// initial score shrunk or kept, and the validation plane's scores shrink with
+// them.
+TEST_CASE("ModelShrink: a shrunk resident fit matches the host objective's",
+          "[cuda][resident][model_shrink][invariant]")
+{
+    test::skip_without_cuda("device shrinkage needs a usable CUDA device");
+    auto const arm =
+        GENERATE(ShrinkArm{.mode = "constant", .rate = 1.0F, .init = false},
+                 ShrinkArm{.mode = "constant", .rate = 1.0F, .init = true},
+                 ShrinkArm{.mode = "decreasing", .rate = 0.5F, .init = false});
+    CAPTURE(arm.mode, arm.init);
+    auto const data = make_regression(8192, 6, 71);
+
+    SECTION("depthwise")
+    {
+        require_shrunk_paths_agree<MseBooster<CudaDepthwiseGrower>>(reg_cfg(), arm,
+                                                                    data);
+    }
+    SECTION("levelwise")
+    {
+        require_shrunk_paths_agree<MseBooster<CudaObliviousGrower>>(reg_cfg(), arm,
+                                                                    data);
+    }
+    SECTION("leafwise")
+    {
+        require_shrunk_paths_agree<MseBooster<CudaLeafwiseGrower>>(leaf_cfg(), arm,
+                                                                   data);
+    }
+    SECTION("logloss")
+    {
+        auto const binary = make_regression(8192, 6, 73, true);
+        require_shrunk_paths_agree<LogLossBooster<CudaDepthwiseGrower>>(reg_cfg(), arm,
+                                                                        binary);
+    }
+}
+
+TEST_CASE("ModelShrink: a shrunk device fit matches the host grower's",
+          "[cuda][resident][model_shrink]")
+{
+    test::skip_without_cuda("device shrinkage needs a usable CUDA device");
+    auto const init = GENERATE(false, true);
+    CAPTURE(init);
+    auto const   data = make_regression(8192, 6, 79);
+    Config const cfg =
+        shrunk(reg_cfg(), {.mode = "constant", .rate = 1.0F, .init = init});
+
+    auto const cpu = fit_predict<MseBooster<DepthwiseGrower<CpuHistogramEngine>>>(
+        cfg, data, 40, false);
+    auto const res = fit_predict<MseBooster<CudaDepthwiseGrower>>(cfg, data, 40, false);
+    report("shrink-cpu", cpu, res, data.y);
+
+    REQUIRE(r2_of(res, data.y) == Catch::Approx(r2_of(cpu, data.y)).margin(1e-3));
+    REQUIRE(max_abs_diff(cpu, res) < 0.1F);
+}
+
+TEST_CASE("ModelShrink: the device validation plane shrinks as the host walk does",
+          "[cuda][resident][model_shrink]")
+{
+    test::skip_without_cuda("device shrinkage needs a usable CUDA device");
+    auto const init = GENERATE(false, true);
+    CAPTURE(init);
+    auto const   data = make_regression(8192, 6, 83);
+    Config const cfg =
+        shrunk(reg_cfg(), {.mode = "constant", .rate = 1.0F, .init = init});
+
+    MseBooster<CudaDepthwiseGrower> booster{cfg};
+    std::vector<float>              host(data.n_rows);
+    std::vector<float>              device(data.n_rows);
+    for (size_t round = 0; round < 12; ++round)
+    {
+        booster.update_one_iter(data.built.ds);
+        if (round == 0)
+        {
+            booster.seed_validation_scores(data.view(), host, 0);
+            device = host;
+            REQUIRE(booster.begin_resident_validation(data.built.ds, device));
+        }
+        booster.accumulate_last_round_binned(data.built.ds, host);
+        std::optional<float> loss;
+        REQUIRE(booster.accumulate_last_round_resident(data.built.ds, device, loss));
+        REQUIRE(loss.has_value());
+        REQUIRE(*loss ==
+                Catch::Approx(booster.validation_loss(host, data.y)).epsilon(1e-4));
     }
 }

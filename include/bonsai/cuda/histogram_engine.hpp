@@ -277,6 +277,11 @@ class CudaHistogramEngine
     // leaf's fixed-point grid (invariants: device-weighted-renewal-selects-as-host).
     std::vector<float> resident_finalize(std::span<ResidentNode const> nodes);
     void               resident_end(std::span<float> scores_out);
+    // Model shrinkage on the selected column: each score becomes
+    // anchor + factor * (score - anchor), the host's arithmetic
+    // (invariants: device-shrinkage-matches-host).
+    void resident_shrink(float factor, float anchor);
+    void eval_shrink(float factor, float anchor);
 
     // The validation plane: eval_begin adopts the rows' device plane in place
     // or uploads them retiled, with the labels when the kind has a device

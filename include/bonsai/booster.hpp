@@ -7,6 +7,7 @@
 #include "bonsai/detail/ensemble_ops.hpp"
 #include "bonsai/detail/perf.hpp"
 #include "bonsai/grower.hpp"
+#include "bonsai/model_shrink.hpp"
 #include "bonsai/monotone.hpp"
 #include "bonsai/objective.hpp"
 #include "bonsai/objective_traits.hpp"
@@ -158,6 +159,13 @@ class IBooster
         return {};
     }
 
+    // False when a walk cut at n_rounds (0 = all) must take the host: a
+    // shrunk model cut short rescales its rounds, and a plan holds one scale.
+    virtual bool device_plan_available(size_t /*n_rounds*/) const
+    {
+        return true;
+    }
+
     // Rows per prediction: 1 for width-1 objectives, n_classes for softmax.
     // On the base interface because both clients size buffers from it.
     virtual size_t score_width() const
@@ -221,6 +229,10 @@ class ITrainableBooster : public IBooster
     // Drop the trees beyond the first n_rounds rounds (keep the best
     // iteration's model); a round is score_width() trees.
     virtual void truncate(size_t n_rounds) = 0;
+
+    // Closes a fit, after any truncation: a shrunk model leaves it as a
+    // plain sum of its trees (ModelShrink).
+    virtual void end_fit() = 0;
 };
 
 // The trees a model answers queries from, K outputs wide. trees_ is flat and
@@ -321,7 +333,8 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         assert(trees.size() >= n_outputs_);
         assert(X.extent(0) * n_outputs_ == scores.size());
         size_t const first = trees.size() - n_outputs_;
-        float const  lr    = config_.learning_rate;
+        shrink_validation(scores);
+        float const lr = round_rate(n_iters());
         parallel::for_each_index(X.extent(0),
                                  [&](size_t i)
                                  {
@@ -342,7 +355,8 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         assert(bins.view_n_rows() * n_outputs_ == scores.size());
         assert(!bins.mirror().bins().empty());
         size_t const first = trees.size() - n_outputs_;
-        float const  lr    = config_.learning_rate;
+        shrink_validation(scores);
+        float const lr = round_rate(n_iters());
         auto const  sb = detail::tree_split_bins(std::span{trees}.subspan(first), bins);
         auto const &m  = bins.mirror();
         auto const  rm = m.bins();
@@ -369,13 +383,42 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
             auto &trees = trees_.mutate();
             trees.erase(trees.begin() + static_cast<std::ptrdiff_t>(keep), trees.end());
         }
+        shrink_.truncate(n_rounds);
+    }
+
+    void end_fit() override
+    {
+        scale_stored_model(shrink_.end_fit(n_iters()));
+    }
+
+    bool device_plan_available(size_t n_rounds) const override
+    {
+        return shrink_.empty() || n_rounds == 0 || n_rounds >= n_iters();
+    }
+
+    ModelShrink const &model_shrink() const
+    {
+        return shrink_;
+    }
+    void load_model_shrink(std::vector<double> kept, double base)
+    {
+        bool const sound =
+            kept.size() == n_iters() && std::isfinite(base) && base > 0.0 &&
+            std::ranges::all_of(kept, [](double product)
+                                { return product > 0.0 && product <= 1.0; });
+        if (!sound)
+        {
+            throw std::invalid_argument(
+                "model_shrink record disagrees with the model's rounds");
+        }
+        shrink_.load(std::move(kept), base);
     }
 
   protected:
     Ensemble(Config const &config, size_t n_outputs)
         : config_(config.booster_config), n_outputs_(n_outputs),
           grower_(config.tree_config), sampler_(config),
-          rng_(config.booster_config.random_seed)
+          rng_(config.booster_config.random_seed), shrink_(config.booster_config)
     {
         grower_.seed_feature_sample(config.booster_config.random_seed);
     }
@@ -420,13 +463,70 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         return init_scores_.empty() ? 0.0F : init_scores_[k];
     }
 
-    void raw_to_scores(floats_out scores, float init) const
+    // The model of the first n_rounds rounds is base_score plus round_rate
+    // times their stored sum; unshrunk, both products are by exactly 1.
+    float round_rate(size_t n_rounds) const
     {
-        float const lr = config_.learning_rate;
+        return static_cast<float>(static_cast<double>(config_.learning_rate) *
+                                  shrink_.model_scale(n_rounds));
+    }
+    float base_score(size_t k, size_t n_rounds) const
+    {
+        double const scale =
+            shrink_.shrink_init() ? shrink_.model_scale(n_rounds) : 1.0;
+        return static_cast<float>(static_cast<double>(init_score_at(k)) * scale);
+    }
+
+    void raw_to_scores(floats_out scores, size_t k, size_t n_rounds) const
+    {
+        float const lr   = round_rate(n_rounds);
+        float const init = base_score(k, n_rounds);
         for (float &score : scores)
         {
             score = init + (score * lr);
         }
+    }
+
+    // Opens the next tree's round: its shrinkage lands on the training
+    // scores before gradients, wherever the scores currently live.
+    void open_round_on(std::span<float> scores, bool on_device)
+    {
+        float const factor = shrink_.open_round(n_iters());
+        if (factor == 1.0F)
+        {
+            return;
+        }
+        detail::Phase<&detail::FitProfiler::shrink_s> phase;
+        if (!on_device)
+        {
+            shrink_block(scores, factor);
+            return;
+        }
+        for (size_t k = 0; k < n_outputs_; ++k)
+        {
+            grower_.resident_select(k);
+            grower_.resident_shrink(factor, shrink_anchor(k));
+        }
+    }
+
+    void shrink_device_validation(size_t k)
+    {
+        if (float const factor = last_round_factor(); factor != 1.0F)
+        {
+            grower_.eval_shrink(factor, shrink_anchor(k));
+        }
+    }
+
+    // The one way a grown tree joins the model (ModelShrink).
+    void push_tree(tree_type tree)
+    {
+        if (!shrink_.empty())
+        {
+            size_t const round = n_iters();
+            scale_stored_model(shrink_.scale_base(round));
+            tree.scale_leaves(shrink_.stored_scale(round));
+        }
+        trees_.mutate().push_back(std::move(tree));
     }
     std::vector<float> const &init_scores_per_output() const
     {
@@ -449,6 +549,57 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     }
 
   private:
+    float shrink_anchor(size_t k) const
+    {
+        return shrink_.anchor(init_score_at(k));
+    }
+
+    float last_round_factor() const
+    {
+        return shrink_.empty() ? 1.0F : shrink_.factor(n_iters() - 1);
+    }
+
+    void shrink_validation(std::span<float> scores) const
+    {
+        if (float const factor = last_round_factor(); factor != 1.0F)
+        {
+            shrink_block(scores, factor);
+        }
+    }
+
+    void shrink_block(std::span<float> scores, float factor) const
+    {
+        parallel::for_each_index(scores.size() / n_outputs_,
+                                 [&](size_t i)
+                                 {
+                                     for (size_t k = 0; k < n_outputs_; ++k)
+                                     {
+                                         float const anchor = shrink_anchor(k);
+                                         float &score = scores[(i * n_outputs_) + k];
+                                         score = anchor + (factor * (score - anchor));
+                                     }
+                                 });
+    }
+
+    void scale_stored_model(double scale)
+    {
+        if (scale == 1.0)
+        {
+            return;
+        }
+        for (auto &tree : trees_.mutate())
+        {
+            tree.scale_leaves(scale);
+        }
+        if (shrink_.shrink_init())
+        {
+            for (float &init : init_scores_)
+            {
+                init = static_cast<float>(static_cast<double>(init) * scale);
+            }
+        }
+    }
+
     // Fills row_indices_ for this tree from the Dataset's row view, which is
     // every row of the plane unless the caller subset it. AllRowsSampler is
     // deterministic, so once row_indices_ holds this fit's rows (known by its
@@ -522,9 +673,9 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
                     }
                     for (double &v : phi)
                     {
-                        v *= config_.learning_rate;
+                        v *= round_rate(n_iters());
                     }
-                    phi[n_features] += init_score_at(k);
+                    phi[n_features] += base_score(k, n_iters());
                 }
             });
     }
@@ -574,6 +725,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     std::vector<row_id_t>                      candidates_;
     FitId                                      rows_fit_{};
     detail::EpochCache<std::vector<DenseTree>> dense_;
+    ModelShrink                                shrink_;
 };
 
 namespace detail
@@ -917,6 +1069,7 @@ class Booster final : public Ensemble<Gr, Sa>
     using Ensemble<Gr, Sa>::select_rows;
 
   public:
+    using Ensemble<Gr, Sa>::n_iters;
     using Ensemble<Gr, Sa>::trees;
     using objective_type = Obj;
     using grower_type    = Gr;
@@ -956,6 +1109,7 @@ class Booster final : public Ensemble<Gr, Sa>
     void update_one_iter(Dataset const &train) override
     {
         begin_fit(train);
+        this->open_round_on(scores_, resident_.active);
 
         if (try_resident_round(train))
         {
@@ -1044,7 +1198,7 @@ class Booster final : public Ensemble<Gr, Sa>
         }
         lap(prof.score_s);
 
-        mutable_trees().push_back(std::move(tree));
+        this->push_tree(std::move(tree));
         // Hand the output buffers back for the next tree (skips the
         // per-tree zero-init; grower.hpp documents the write-before-read
         // contract).
@@ -1058,10 +1212,27 @@ class Booster final : public Ensemble<Gr, Sa>
         {
             detail::accumulate_train_contribution(t, train, scores_);
         }
-        float const init = init_score();
-        float const lr   = config().learning_rate;
+        float const init = this->base_score(0, n_iters());
+        float const lr   = this->round_rate(n_iters());
         parallel::for_each_index(train.plane_n_rows(), [&](size_t i)
                                  { scores_[i] = init + (lr * scores_[i]); });
+    }
+
+    template <typename AddTree>
+    void predict_staged_with(size_t n, floats_out out, AddTree add_tree) const
+    {
+        auto const &trees = this->trees();
+        assert(out.size() == n * trees.size());
+        auto const         stages = std::mdspan(out.data(), trees.size(), n);
+        std::vector<float> raw(n, 0.0F);
+        for (size_t t = 0; t < trees.size(); ++t)
+        {
+            add_tree(trees[t], raw);
+            float const init = this->base_score(0, t + 1);
+            float const lr   = this->round_rate(t + 1);
+            parallel::for_each_index(n, [&](size_t i)
+                                     { stages[t, i] = init + (raw[i] * lr); });
+        }
     }
 
     // True when the round ran on the device instead of the host objective
@@ -1100,7 +1271,7 @@ class Booster final : public Ensemble<Gr, Sa>
         lap(prof.sample_s);
         auto res = grower().grow(train, floats_view{}, floats_view{}, rows);
         lap(prof.grow_s);
-        mutable_trees().push_back(std::move(res.tree));
+        this->push_tree(std::move(res.tree));
     }
 
     float eval(features_view X, floats_view labels) const override
@@ -1185,24 +1356,14 @@ class Booster final : public Ensemble<Gr, Sa>
                 walk_.get(epoch, [&] { return walk_type{std::span{trees}}; });
             walk->accumulate(X, k, scores);
         }
-        raw_to_scores(scores, init_score());
+        raw_to_scores(scores, 0, k);
     }
 
     void predict_staged(features_view X, floats_out out) const override
     {
-        size_t const n     = X.extent(0);
-        auto const  &trees = this->trees();
-        assert(out.size() == n * trees.size());
-        std::vector<float> raw(n, 0.0F);
-        auto const         stages = std::mdspan(out.data(), trees.size(), n);
-        float const        init   = init_score();
-        for (size_t t = 0; t < trees.size(); ++t)
-        {
-            trees[t].predict(X, raw);
-            parallel::for_each_index(
-                n, [&](size_t i)
-                { stages[t, i] = init + (raw[i] * config().learning_rate); });
-        }
+        predict_staged_with(X.extent(0), out,
+                            [&](tree_type const &tree, std::vector<float> &raw)
+                            { tree.predict(X, raw); });
     }
 
     void predict_at_binned(Dataset const &bins, floats_out scores,
@@ -1216,15 +1377,15 @@ class Booster final : public Ensemble<Gr, Sa>
         {
             detail::accumulate_view_contribution(trees[t], bins, scores);
         }
-        raw_to_scores(scores, init_score());
+        raw_to_scores(scores, 0, k);
     }
 
     DevicePlanInput device_plan_input([[maybe_unused]] size_t output) const override
     {
         assert(output == 0);
         DevicePlanInput out{};
-        out.learning_rate = config().learning_rate;
-        out.init_score    = init_score();
+        out.learning_rate = this->round_rate(n_iters());
+        out.init_score    = this->base_score(0, n_iters());
         out.epoch         = this->epoch();
         if constexpr (std::same_as<tree_type, ObliviousTree>)
         {
@@ -1240,19 +1401,9 @@ class Booster final : public Ensemble<Gr, Sa>
 
     void predict_staged_binned(Dataset const &bins, floats_out out) const override
     {
-        size_t const n     = bins.view_n_rows();
-        auto const  &trees = this->trees();
-        assert(out.size() == n * trees.size());
-        auto const         stages = std::mdspan(out.data(), trees.size(), n);
-        std::vector<float> raw(n, 0.0F);
-        float const        init = init_score();
-        for (size_t t = 0; t < trees.size(); ++t)
-        {
-            detail::accumulate_view_contribution(trees[t], bins, raw);
-            parallel::for_each_index(
-                n, [&](size_t i)
-                { stages[t, i] = init + (raw[i] * config().learning_rate); });
-        }
+        predict_staged_with(bins.view_n_rows(), out,
+                            [&](tree_type const &tree, std::vector<float> &raw)
+                            { detail::accumulate_view_contribution(tree, bins, raw); });
     }
 
     void seed_validation_scores(features_view X, std::span<float> out,
@@ -1282,7 +1433,9 @@ class Booster final : public Ensemble<Gr, Sa>
                                         std::optional<float> &loss) override
     {
         assert(!trees().empty());
-        return grower().eval_accumulate(trees().back(), bins, config().learning_rate,
+        this->shrink_device_validation(0);
+        return grower().eval_accumulate(trees().back(), bins,
+                                        this->round_rate(n_iters()),
                                         {scores.data(), scores.size()}, loss);
     }
 

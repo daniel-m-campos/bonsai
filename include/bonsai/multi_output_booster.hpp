@@ -87,6 +87,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
         size_t const n   = train.plane_n_rows();
         size_t const n_k = n_outputs();
         begin_fit(train);
+        this->open_round_on(this->scores(), resident_.active);
 
         if (try_resident_round(train))
         {
@@ -108,7 +109,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
                                     train.row_view(), monotone_constraints_);
             }
             this->advance_output(k, n, leaf_values);
-            this->mutable_trees().push_back(std::move(tree));
+            this->push_tree(std::move(tree));
             this->grower().recycle(std::move(leaf_values), std::move(leaf_ids));
         }
     }
@@ -121,8 +122,8 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
     DevicePlanInput device_plan_input(size_t output) const override
     {
         DevicePlanInput out{};
-        out.learning_rate = this->config().learning_rate;
-        out.init_score    = this->init_score_at(output);
+        out.learning_rate = this->round_rate(n_iters());
+        out.init_score    = this->base_score(output, n_iters());
         out.epoch         = this->epoch();
         auto const held   = this->dense_columns();
         out.keep_alive =
@@ -167,14 +168,16 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
         assert(scores.size() == bins.view_n_rows() * n_outputs());
         auto const   by_round = this->round_trees();
         size_t const last     = by_round.extent(0) - 1;
+        float const  lr       = this->round_rate(n_iters());
         double       pooled   = 0.0;
         for (size_t k = 0; k < n_outputs(); ++k)
         {
             this->grower().eval_select(k);
+            this->shrink_device_validation(k);
             std::optional<float> column;
-            if (!this->grower().eval_accumulate(
-                    by_round[last, k], bins, this->config().learning_rate,
-                    {scores.data(), scores.size()}, column) ||
+            if (!this->grower().eval_accumulate(by_round[last, k], bins, lr,
+                                                {scores.data(), scores.size()},
+                                                column) ||
                 !column.has_value())
             {
                 return false;
@@ -215,7 +218,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
             this->grower().resident_select(k);
             RowSelection const rows = this->select_rows(train);
             auto res = this->grower().grow(train, floats_view{}, floats_view{}, rows);
-            this->mutable_trees().push_back(std::move(res.tree));
+            this->push_tree(std::move(res.tree));
         }
     }
 

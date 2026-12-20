@@ -1439,7 +1439,7 @@ class Model
                            size_t num_iteration) const
     {
         auto const ready = device_ready(ds);
-        if (!ready)
+        if (!ready || !booster_->device_plan_available(num_iteration))
         {
             return false;
         }

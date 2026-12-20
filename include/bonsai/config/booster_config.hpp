@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace bonsai
 {
@@ -19,6 +20,12 @@ struct BoosterConfig
     // 0 = plain gradient boosting. Incompatible with early stopping
     // (invariants: dart-excludes-early-stopping).
     float dart_drop_rate = 0.0F;
+    // Model shrinkage (ModelShrink); 0 = off. model_shrink_init also shrinks
+    // the initial score, as CatBoost does; the default shrinks the trees
+    // toward it (invariants: shrunk-init-loses-an-uncentered-target).
+    float       model_shrink_rate = 0.0F;
+    std::string model_shrink_mode = "constant";
+    bool        model_shrink_init = false;
 
     bool operator==(BoosterConfig const &) const = default;
 };

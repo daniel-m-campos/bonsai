@@ -45,7 +45,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
             std::ranges::copy(scores, out.begin());
             return;
         }
-        fill_init_scores(out);
+        fill_init_scores(out, 0);
     }
 
     // Staged prediction is predict_at after each round, stacked round-major
@@ -96,10 +96,10 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
     void broadcast_init_scores(size_t n)
     {
         scores_.assign(n * n_outputs(), 0.0F);
-        fill_init_scores(scores_);
+        fill_init_scores(scores_, n_iters());
     }
 
-    void fill_init_scores(std::span<float> block) const
+    void fill_init_scores(std::span<float> block, size_t n_rounds) const
     {
         auto const rows =
             std::mdspan(block.data(), block.size() / n_outputs(), n_outputs());
@@ -107,7 +107,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
         {
             for (size_t k = 0; k < rows.extent(1); ++k)
             {
-                rows[i, k] = init_score_at(k);
+                rows[i, k] = this->base_score(k, n_rounds);
             }
         }
     }
@@ -128,6 +128,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
     {
         auto const         by_round = round_trees();
         auto const         scores   = score_block();
+        float const        lr       = this->round_rate(n_iters());
         std::vector<float> raw(n);
         for (size_t r = 0; r < by_round.extent(0); ++r)
         {
@@ -137,7 +138,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
                 detail::accumulate_train_contribution(by_round[r, k], train, raw);
                 for (size_t i = 0; i < n; ++i)
                 {
-                    scores[i, k] += config().learning_rate * raw[i];
+                    scores[i, k] += lr * raw[i];
                 }
             }
         }
@@ -153,6 +154,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
         std::vector<float> scores(n * n_outputs(), 0.0F);
         auto const         block    = std::mdspan(scores.data(), n, n_outputs());
         auto const         by_round = round_trees();
+        float const        lr       = this->round_rate(rounds);
         std::vector<float> raw(n);
         for (size_t k = 0; k < n_outputs(); ++k)
         {
@@ -161,9 +163,10 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
             {
                 accumulate(by_round[r, k], raw);
             }
+            float const init = this->base_score(k, rounds);
             for (size_t i = 0; i < n; ++i)
             {
-                block[i, k] = init_score_at(k) + (config().learning_rate * raw[i]);
+                block[i, k] = init + (lr * raw[i]);
             }
         }
         return scores;

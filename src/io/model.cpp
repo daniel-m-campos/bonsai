@@ -78,9 +78,14 @@ constexpr std::size_t section_index =
 template <typename Sub>
 concept ConfigSubStruct = section_index<Sub> < k_num_sections;
 
+constexpr std::array k_written_only_when_set{
+    std::string_view{"n_targets"}, std::string_view{"model_shrink_rate"},
+    std::string_view{"model_shrink_mode"}, std::string_view{"model_shrink_init"}};
+
 constexpr bool written_only_when_set(std::string_view leaf)
 {
-    return leaf == "n_targets";
+    return std::ranges::any_of(k_written_only_when_set,
+                               [leaf](std::string_view key) { return key == leaf; });
 }
 
 template <typename Sub> void section_to_json(json &j, Sub const &s)
@@ -162,6 +167,8 @@ using json = nlohmann::json;
 
 constexpr std::string_view k_magic          = "bonsai01";
 constexpr uint32_t         k_format_version = 7;
+constexpr uint32_t         k_shrunk_version = 8;
+constexpr std::string_view k_model_shrink   = "model_shrink";
 
 json tree_to_json(DenseTree const &t)
 {
@@ -366,6 +373,11 @@ template <typename B> bool try_save_as(IBooster const &booster, json &out)
         trees.push_back(tree_to_json(t));
     }
     out["trees"] = std::move(trees);
+    if (ModelShrink const &shrink = concrete->model_shrink(); !shrink.empty())
+    {
+        out[std::string{k_model_shrink}] = {{"kept", shrink.kept()},
+                                            {"base", shrink.base()}};
+    }
     return true;
 }
 
@@ -403,6 +415,11 @@ bool try_load_into(IBooster &booster, json const &j, size_t n_features)
     else
     {
         concrete->load_state(std::move(trees), j.at("init_score").get<float>());
+    }
+    if (auto const shrink = j.find(k_model_shrink); shrink != j.end())
+    {
+        concrete->load_model_shrink(shrink->at("kept").get<std::vector<double>>(),
+                                    shrink->at("base").get<double>());
     }
     return true;
 }
@@ -490,6 +507,10 @@ std::vector<uint8_t> save_booster_bytes(IBooster const   &booster,
     {
         throw UnknownImplError("model: save_booster", cfg.dispatch);
     }
+    if (root.contains(k_model_shrink))
+    {
+        root["version"] = k_shrunk_version;
+    }
 
     return json::to_msgpack(root);
 }
@@ -510,7 +531,8 @@ LoadedBooster load_booster_bytes(std::vector<uint8_t> const &bytes,
                                      ? std::string{"model: bad magic"}
                                      : std::format("model: bad magic in '{}'", source));
     }
-    if (root.at("version").get<uint32_t>() != k_format_version)
+    if (auto const version = root.at("version").get<uint32_t>();
+        version != k_format_version && version != k_shrunk_version)
     {
         throw std::runtime_error("model: unsupported format version");
     }
