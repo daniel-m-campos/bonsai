@@ -77,6 +77,7 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
         size_t const n   = train.plane_n_rows();
         size_t const n_k = n_outputs();
         begin_fit(train);
+        this->open_round_on(this->scores(), false);
 
         std::vector<float> probs(n * n_k);
         softmax_rows(this->scores(), n, n_k, probs);
@@ -103,7 +104,7 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
             // the binary booster gives: a repeated row id must not have its
             // prediction advanced once per occurrence.
             this->advance_output(k, n, leaf_values);
-            this->mutable_trees().push_back(std::move(tree));
+            this->push_tree(std::move(tree));
             this->grower().recycle(std::move(leaf_values), std::move(leaf_ids));
         }
     }

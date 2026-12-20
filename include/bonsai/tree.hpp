@@ -107,6 +107,18 @@ class DenseTree
         }
     }
 
+    void scale_leaves(double factor)
+    {
+        for (auto &n : nodes_)
+        {
+            if (is_leaf(n))
+            {
+                n.threshold_or_value = static_cast<float>(
+                    static_cast<double>(n.threshold_or_value) * factor);
+            }
+        }
+    }
+
     void set_leaf_value(node_id_t id, float value)
     {
         assert(is_leaf(nodes_[id]));
@@ -195,6 +207,14 @@ class ObliviousTree
         for (auto &v : leaf_table_)
         {
             v *= factor;
+        }
+    }
+
+    void scale_leaves(double factor)
+    {
+        for (auto &v : leaf_table_)
+        {
+            v = static_cast<float>(static_cast<double>(v) * factor);
         }
     }
 

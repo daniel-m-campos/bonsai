@@ -471,6 +471,8 @@ struct CudaDeviceContext
                                 typename Digits::NarrowKernel narrow,
                                 CountLaunch const            &count);
     void resident_end(std::span<float> scores_out);
+    void resident_shrink(float factor, float anchor);
+    void eval_shrink(float factor, float anchor);
 
     bool eval_begin(Dataset const &valid, DeviceObjective objective,
                     std::span<float const> initial_scores);

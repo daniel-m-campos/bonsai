@@ -2292,6 +2292,17 @@ __global__ void route_add_kernel(BinT const *bins, uint32_t const *n_bins,
     scores[mapped_row(score_rows, k)] += lr * nodes.value[idx];
 }
 
+__global__ void score_shrink_kernel(float *scores, uint32_t n, float factor,
+                                    float anchor)
+{
+    uint32_t const k = (blockIdx.x * blockDim.x) + threadIdx.x;
+    if (k >= n)
+    {
+        return;
+    }
+    scores[k] = __fadd_rn(anchor, __fmul_rn(factor, __fsub_rn(scores[k], anchor)));
+}
+
 inline __device__ uint32_t sortable_bits(float x)
 {
     float const    z = x == 0.0F ? 0.0F : x;

@@ -314,6 +314,24 @@ template <typename EngineT> void engine_resident_select(EngineT &engine, size_t 
     }
 }
 
+template <typename EngineT>
+void engine_resident_shrink(EngineT &engine, float factor, float anchor)
+{
+    if constexpr (requires { engine.resident_shrink(factor, anchor); })
+    {
+        engine.resident_shrink(factor, anchor);
+    }
+}
+
+template <typename EngineT>
+void engine_eval_shrink(EngineT &engine, float factor, float anchor)
+{
+    if constexpr (requires { engine.eval_shrink(factor, anchor); })
+    {
+        engine.eval_shrink(factor, anchor);
+    }
+}
+
 // The validation-plane shims, same collapse: a host engine has no eval plane,
 // so eval_begin answers false and the booster keeps the host walk.
 template <typename EngineT>
@@ -384,6 +402,22 @@ template <typename EngineT> class DeviceSeam
         engine_resident_select(engine_, target);
     }
 
+    void shrink(float factor, float anchor)
+    {
+        if (resident_)
+        {
+            engine_resident_shrink(engine_, factor, anchor);
+        }
+    }
+
+    void eval_shrink(float factor, float anchor)
+    {
+        if (eval_)
+        {
+            engine_eval_shrink(engine_, factor, anchor);
+        }
+    }
+
     bool armed() const
     {
         return resident_;
@@ -438,6 +472,14 @@ template <HistogramEngine EngineT> class GrowerHost
     void resident_select(size_t target)
     {
         seam_.select(target);
+    }
+    void resident_shrink(float factor, float anchor)
+    {
+        seam_.shrink(factor, anchor);
+    }
+    void eval_shrink(float factor, float anchor)
+    {
+        seam_.eval_shrink(factor, anchor);
     }
     bool resident() const
     {

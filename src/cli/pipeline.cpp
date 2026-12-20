@@ -712,6 +712,7 @@ train_with_progress(Config const &cfg, LabeledData const &train,
     {
         keep_best_rounds(cfg, *booster, scorer->base(), stopper, on_tick != nullptr);
     }
+    booster->end_fit();
 
     return booster;
 }

@@ -219,6 +219,16 @@ void CudaHistogramEngine::resident_end(std::span<float> scores_out)
     impl_->ctx.resident_end(scores_out);
 }
 
+void CudaHistogramEngine::resident_shrink(float factor, float anchor)
+{
+    impl_->ctx.resident_shrink(factor, anchor);
+}
+
+void CudaHistogramEngine::eval_shrink(float factor, float anchor)
+{
+    impl_->ctx.eval_shrink(factor, anchor);
+}
+
 bool CudaHistogramEngine::eval_begin(Dataset const &valid, DeviceObjective objective,
                                      std::span<float const> initial_scores)
 {

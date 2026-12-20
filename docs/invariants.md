@@ -104,6 +104,12 @@ A device root carries a host row list only until the engine stages it; from begi
 
 - enforced by: [`Resident: a one-leaf tree on a view matches the host path`](../tests/unit/test_cuda_resident.cpp)
 
+### device-shrinkage-matches-host
+
+Model shrinkage scales the scores the device holds with one kernel whose arithmetic is the host's, anchor + factor * (score - anchor), before the round's gradients. So a resident fit at a nonzero rate agrees with the same fit under the host objective on every device plane, in both modes, with the initial score shrunk or kept, and the validation plane's scores shrink with them.
+
+- enforced by: [`ModelShrink: a shrunk resident fit matches the host objective's`](../tests/unit/test_cuda_resident.cpp)
+
 ### device-weighted-renewal-selects-as-host
 
 A weighted renewal on the device sums each row's weight as a fixed-point integer at a power-of-two scale per leaf and evaluates the host's rank predicate on those exact sums. The scale cancels in the predicate, so where every weight is exact on the grid the device selects the element the host selects, ties included. One round isolates the rule: from round two on the resident and host gradients drift apart at rounding level for reasons the renewal does not own. Huber's correction is a double sum in partition order on the host, so it holds to a tolerance, not to the bit.
@@ -295,6 +301,24 @@ The row list a round trains on belongs to the fit it was materialized for, keyed
 find scans one feature at a time only on an x86-64 host without AVX2, so no test host reaches that scan through find. find_by_feature runs it on every host, and on free and on constrained nodes it returns the reference scan's split and find's, to the bit.
 
 - enforced by: [`HistogramNodeSplitFinder: the scan by feature matches the lanes to the bit`](../tests/unit/test_split_node.cpp)
+
+### shrunk-init-loses-an-uncentered-target
+
+Shrinking the initial score with the trees, as CatBoost does, makes every round re-learn the part of the target mean the factor took away, so on a target far from zero the fit settles short of the mean by many times the target's spread. Shrinking the trees toward the initial score, the default, does not depend on where the target sits.
+
+- enforced by: [`ModelShrink: a shrunk initial score cannot hold an uncentered target`](../tests/unit/test_model_shrink.cpp)
+
+### shrunk-model-is-its-rounds
+
+A shrunk model cut at round k is the model a fit of exactly k rounds returns, whether the cut is asked of predict, taken by truncate, or read off a staged prediction: the record holds every round's kept product, so the first k rounds rescale by one number and no tree is fitted again.
+
+- enforced by: [`ModelShrink: a model cut at round k is the fit of k rounds`](../tests/unit/test_model_shrink.cpp)
+
+### shrunk-model-predicts-its-running-scores
+
+Under model shrinkage a round multiplies the running raw scores by its factor before it takes gradients, and the model keeps the product of those factors beside trees stored at one fixed scale each. The model's prediction is therefore the running scores the fit ended on, for every objective and grower, in both modes, with the initial score shrunk or not, before the fit is closed and after, and after a save and a load.
+
+- enforced by: [`ModelShrink: a shrunk model predicts the scores its fit ended on`](../tests/unit/test_model_shrink.cpp)
 
 ### smaller-child-tie-break-agrees
 

@@ -80,6 +80,9 @@ EFFECTS = {
     "booster.log_intervals": "Progress-logging frequency during `bonsai fit`. 0 is silent; higher prints more metric ticks. CLI-only: the Python API prints nothing and records the objective's loss on the eval set in `eval_history` instead. No effect on the trained model.",
     "booster.early_stopping_rounds": "Stop when the first validation objective stalls this many rounds. The fit keeps the rounds up to its best validation loss, whether it stopped or ran out its n_iters. 0 disables it; needs a valid set.",
     "booster.dart_drop_rate": "DART: probability of dropping each existing tree per round. Above 0 enables DART regularization; incompatible with early stopping.",
+    "booster.model_shrink_rate": "Model shrinkage: every round after the first multiplies the model built so far by a factor under 1 before it takes gradients. 0 disables it.",
+    "booster.model_shrink_mode": "The round's factor: `constant` is 1 - rate x learning_rate, `decreasing` is 1 - rate / round. Read only when the rate is above 0.",
+    "booster.model_shrink_init": "Whether shrinkage also scales the initial score, as CatBoost does. Off shrinks the trees toward it, which is safe on a target far from zero.",
     # tree
     "tree.min_child_hess": "Minimum hessian each child of a split must hold, or the candidate is rejected. Under squared error a row weighs 1, so this counts rows.",
     "tree.min_gain_to_split": "Minimum loss reduction to accept a split. Raising it prunes low-value splits and shrinks trees, curbing overfitting.",

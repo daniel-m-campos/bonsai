@@ -12,6 +12,9 @@ inline constexpr auto booster_section = make_section(
     field<&BoosterConfig::learning_rate>(k_positive),
     field<&BoosterConfig::random_seed>(), field<&BoosterConfig::log_intervals>(),
     field<&BoosterConfig::early_stopping_rounds>(),
-    field<&BoosterConfig::dart_drop_rate>(k_probability));
+    field<&BoosterConfig::dart_drop_rate>(k_probability),
+    field<&BoosterConfig::model_shrink_rate>(k_non_negative),
+    field<&BoosterConfig::model_shrink_mode>(),
+    field<&BoosterConfig::model_shrink_init>());
 
 } // namespace bonsai::config::internal

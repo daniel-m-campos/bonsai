@@ -94,7 +94,7 @@ def test_readout_claim_names_the_tall_cell_and_the_rivals():
 
 def test_door_counts_read_their_sources():
     counts = home_readout.door_counts(NAV)
-    assert counts == {"learn": 3, "api": 44, "results": len(render_results.PERF_AXES)}
+    assert counts == {"learn": 3, "api": 47, "results": len(render_results.PERF_AXES)}
 
 
 def test_the_live_nav_holds_every_chapter():
@@ -109,7 +109,7 @@ def test_count_span_is_filled_only_on_the_landing_page():
     markdown = '<span class="bz-count" data-bz-count="api"></span>\n**[API](api/install.md)**'
     landing = _page("index.md")
     out = home_readout.on_page_markdown(markdown, landing, {"nav": NAV}, None)
-    assert '<span class="bz-count" data-bz-count="api">44<small>parameters</small></span>' in out
+    assert '<span class="bz-count" data-bz-count="api">47<small>parameters</small></span>' in out
     assert "readout" in landing.meta
     chapter = _page("guide/README.md")
     assert home_readout.on_page_markdown(markdown, chapter, {"nav": NAV}, None) == markdown

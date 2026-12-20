@@ -1997,6 +1997,34 @@ void CudaDeviceContext::eval_select(size_t target)
     veval.active = target < veval.n_targets ? target : 0;
 }
 
+void CudaDeviceContext::resident_shrink(float factor, float anchor)
+{
+    if (!resident.armed || resident.n_rows == 0)
+    {
+        return;
+    }
+    auto       lap = prof_counters.lap();
+    auto const n   = static_cast<uint32_t>(resident.n_rows);
+    score_shrink_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
+        resident.scores_at(), n, factor, anchor);
+    check(cudaGetLastError(), "resident score shrink launch");
+    lap(prof_counters.score_kernel_s);
+}
+
+void CudaDeviceContext::eval_shrink(float factor, float anchor)
+{
+    if (!veval.armed || veval.rows.n == 0)
+    {
+        return;
+    }
+    auto       lap = prof_counters.lap();
+    auto const n   = static_cast<uint32_t>(veval.rows.n);
+    score_shrink_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
+        veval.scores_at(), n, factor, anchor);
+    check(cudaGetLastError(), "eval score shrink launch");
+    lap(prof_counters.eval_kernel_s);
+}
+
 std::optional<float> CudaDeviceContext::eval_accumulate(
     std::span<CudaHistogramEngine::ResidentNode const> nodes, float lr,
     std::span<float> scores_out)

@@ -213,6 +213,10 @@ CudaHistogramEngine::resident_finalize(std::span<ResidentNode const> /*nodes*/)
 
 void CudaHistogramEngine::resident_end(std::span<float> /*scores_out*/) {}
 
+void CudaHistogramEngine::resident_shrink(float /*factor*/, float /*anchor*/) {}
+
+void CudaHistogramEngine::eval_shrink(float /*factor*/, float /*anchor*/) {}
+
 bool CudaHistogramEngine::eval_begin(Dataset const & /*valid*/,
                                      DeviceObjective /*objective*/,
                                      std::span<float const> /*initial_scores*/)
