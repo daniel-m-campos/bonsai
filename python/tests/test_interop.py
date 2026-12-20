@@ -447,6 +447,111 @@ def test_to_catboost_maps_a_cuda_grower_to_its_growth_policy():
     }
 
 
+# model shrinkage ==================================================================================
+
+SHRUNK_INIT = {"booster.model_shrink_init": True}
+ONE_CONSTRAINT = [1, 0, 0]
+
+
+def test_from_catboost_shrinks_the_initial_score_with_a_rate():
+    out = interop.from_catboost({"model_shrink_rate": 0.05}).to_dict()
+    assert out == {"booster.model_shrink_rate": 0.05, **SHRUNK_INIT, **LEVELWISE}
+
+
+@pytest.mark.parametrize(
+    ("mode", "native_mode", "rate"),
+    [({}, {}, 0.01), ({"model_shrink_mode": "Decreasing"}, {"mode": "decreasing"}, 0.2)],
+)
+def test_from_catboost_states_the_rate_a_constraint_sets(mode, native_mode, rate):
+    out = interop.from_catboost({"monotone_constraints": ONE_CONSTRAINT, **mode}).to_dict()
+    assert out == {
+        "tree.monotone_constraints": ONE_CONSTRAINT,
+        "booster.model_shrink_rate": rate,
+        **{f"booster.model_shrink_{leaf}": value for leaf, value in native_mode.items()},
+        **SHRUNK_INIT,
+        **LEVELWISE,
+    }
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        {"monotone_constraints": [0, 0, 0]},
+        {"monotone_constraints": ONE_CONSTRAINT, "model_shrink_rate": 0.0},
+        {"depth": 6},
+    ],
+)
+def test_from_catboost_sets_no_rate_where_catboost_sets_none(stated):
+    out = interop.from_catboost(stated).to_dict()
+    assert out.get("booster.model_shrink_rate", 0.0) == 0.0
+    assert "booster.model_shrink_init" not in out
+
+
+@pytest.mark.parametrize("native", [ONE_CONSTRAINT, "1,0,0", {"f0": 1}])
+def test_to_catboost_turns_off_the_rate_a_constraint_would_set(native):
+    out = interop.to_catboost({"tree.monotone_constraints": native})
+    assert out["model_shrink_rate"] == 0.0
+    assert "model_shrink_rate" not in interop.to_catboost({"tree.monotone_constraints": [0, 0]})
+
+
+def test_to_catboost_refuses_a_rate_that_keeps_the_initial_score():
+    with pytest.raises(ValueError, match=r"unless booster\.model_shrink_init=True"):
+        interop.to_catboost({"booster.model_shrink_rate": 0.01})
+    with pytest.raises(ValueError, match=r"unless booster\.model_shrink_init=True"):
+        interop.to_catboost({"booster.model_shrink_rate": 0.01}, strict=False)
+    assert interop.to_catboost({"booster.model_shrink_rate": 0.0}) == {"model_shrink_rate": 0.0}
+
+
+def test_to_catboost_sends_the_rate_and_mode_with_a_shrunk_initial_score():
+    pairs = {
+        "booster.model_shrink_rate": 0.3,
+        "booster.model_shrink_mode": "decreasing",
+        **SHRUNK_INIT,
+    }
+    assert interop.to_catboost(pairs) == {
+        "model_shrink_rate": 0.3,
+        "model_shrink_mode": "Decreasing",
+    }
+
+
+def test_round_trip_keeps_a_constrained_catboost_default():
+    p = interop.from_catboost({"monotone_constraints": ONE_CONSTRAINT})
+    assert interop.to_catboost(p) == {
+        "monotone_constraints": ONE_CONSTRAINT,
+        "model_shrink_rate": 0.01,
+        "grow_policy": "SymmetricTree",
+    }
+
+
+@pytest.mark.parametrize("translate", [interop.to_xgboost, interop.to_lightgbm])
+def test_shrinkage_has_no_counterpart_outside_catboost(translate):
+    with pytest.raises(ValueError, match="model_shrink_rate"):
+        translate({"booster.model_shrink_rate": 0.01})
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        {"monotone_constraints": ONE_CONSTRAINT},
+        {"monotone_constraints": ONE_CONSTRAINT, "model_shrink_mode": "Decreasing"},
+        {"monotone_constraints": [0, 0, 0]},
+        {"monotone_constraints": ONE_CONSTRAINT, "model_shrink_rate": 0.0},
+        {},
+    ],
+)
+def test_the_translated_rate_is_the_one_catboost_resolves(stated):
+    """Pins the CatBoost behavior the table encodes against the installed package."""
+    catboost = pytest.importorskip("catboost")
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((200, 3))
+    model = catboost.CatBoostRegressor(
+        iterations=2, verbose=0, allow_writing_files=False, **stated
+    ).fit(x, x[:, 0])
+    resolved = model.get_all_params()["model_shrink_rate"]
+    translated = interop.from_catboost(stated).to_dict().get("booster.model_shrink_rate", 0.0)
+    assert translated == pytest.approx(resolved, rel=1e-6)
+
+
 # constraints ======================================================================================
 
 

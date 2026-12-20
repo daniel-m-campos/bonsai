@@ -230,6 +230,12 @@ class _Knob:
         The reference library's value when the key is unset, where it
         differs from bonsai's. Inbound, an unset key translates as this
         value; outbound, an unset bonsai key goes out at bonsai's default.
+        A function of the bonsai pairs stands for a default that depends
+        on them, and returns None where the two libraries agree.
+    presumes
+        bonsai pairs the reference library's reading of a binding value
+        takes for granted. Outbound, a binding value under any other pairs
+        raises, since the library cannot express it.
     switched
         The closed bonsai values of a key the reference library spells
         through its switches rather than a key of its own; such a knob has
@@ -254,6 +260,7 @@ class _Knob:
         read_under: _ReadUnder | None = None,
         when: _When | None = None,
         foreign_default: Any = None,
+        presumes: Mapping[str, Any] | None = None,
         switched: tuple[str, ...] | None = None,
         inert: Any = None,
     ):
@@ -268,6 +275,7 @@ class _Knob:
         self.read_under = read_under
         self.when = when
         self.foreign_default = foreign_default
+        self.presumes = dict(presumes or {})
         self.switched = switched
         self.inert = inert
 
@@ -279,6 +287,20 @@ class _Knob:
 
     def is_read(self, native: Mapping[str, Any]) -> bool:
         return self.read_under is None or self.read_under.holds(native)
+
+    def foreign_default_under(self, native: Mapping[str, Any]) -> Any:
+        default = self.foreign_default
+        return default(native) if callable(default) else default
+
+    def unmet_presumption(self, value: Any, native: Mapping[str, Any]) -> str | None:
+        """The first presumed pair ``native`` does not hold under a binding
+        value, as ``key=value``; None when the value goes out as it is."""
+        if not self.is_binding(value):
+            return None
+        for key, wanted in self.presumes.items():
+            if native.get(key, _registry_default(key)) != wanted:
+                return f"{key}={wanted!r}"
+        return None
 
     def inbound(self, value: Any) -> Any:
         return value if self.to_native is None else self.to_native(value)
@@ -360,6 +382,29 @@ _DROPPED_NATIVE_SHARED: Final = {
 def _caps_leaves(value: Any) -> bool:
     """Whether a leaf count binds; 0 is the no-cap value."""
     return int(value) > 0
+
+
+def _shrinks(value: Any) -> bool:
+    """Whether a model shrink rate shrinks anything; 0 is off."""
+    return float(value) > 0.0
+
+
+def _constrains(value: Any) -> bool:
+    """Whether monotone directions, in any spelling, constrain a feature."""
+    if value is None:
+        return False
+    directions = _monotone_directions(value)
+    signs = directions.values() if isinstance(directions, dict) else directions
+    return any(int(sign) != 0 for sign in signs)
+
+
+def _catboost_shrink_default(native: Mapping[str, Any]) -> float | None:
+    """The model shrink rate CatBoost sets by itself: none without a
+    monotone constraint, and under one 0.01 in constant mode and 0.2 in
+    decreasing mode."""
+    if not _constrains(native.get("tree.monotone_constraints")):
+        return None
+    return 0.2 if native.get("booster.model_shrink_mode") == "decreasing" else 0.01
 
 
 def _uncapped_depth(value: Any) -> int:
@@ -724,6 +769,14 @@ _CATBOOST_GROW_POLICY: Final = _Policies(
     },
 )
 
+_CATBOOST_SHRINK_MODE: Final = _Values(
+    "model_shrink_mode",
+    {
+        "Constant": "constant",
+        "Decreasing": "decreasing",
+    },
+)
+
 # CatBoost's MVS and Bayesian bootstraps weight rows by gradient, which no
 # bonsai sampler does, so they raise; Bernoulli is bonsai's uniform draw.
 _CATBOOST_BOOTSTRAP: Final = _Switch(
@@ -786,6 +839,18 @@ _CATBOOST: Final = _Library(
             to_native=_monotone_directions,
             to_foreign=_monotone_directions,
         ),
+        # CatBoost scales the initial score with the trees, which is bonsai's
+        # model_shrink_init, and sets a rate by itself under a monotone
+        # constraint, so a constrained config crosses with the rate stated.
+        _Knob(
+            "booster.model_shrink_rate",
+            "model_shrink_rate",
+            forces={"booster.model_shrink_init": True},
+            presumes={"booster.model_shrink_init": True},
+            binds=_shrinks,
+            foreign_default=_catboost_shrink_default,
+        ),
+        _Knob("booster.model_shrink_mode", "model_shrink_mode", values=_CATBOOST_SHRINK_MODE),
     ),
     # CatBoost's default grow_policy is SymmetricTree, bonsai's levelwise.
     switches=(_CATBOOST_BOOTSTRAP,),
@@ -803,7 +868,11 @@ _CATBOOST: Final = _Library(
         # early stopping is armed, so this flag has nothing to translate to.
         "use_best_model": "bonsai truncates only when early stopping is armed",
     },
-    dropped_native=_DROPPED_NATIVE_SHARED,
+    dropped_native={
+        **_DROPPED_NATIVE_SHARED,
+        "booster.model_shrink_init": "CatBoost always scales the initial score; "
+        "booster.model_shrink_rate raises where bonsai would not",
+    },
 )
 
 
@@ -940,7 +1009,12 @@ from_catboost.__doc__ = _doc(
     "``dispatch.objective_name`` and the loss parameter by hand.\n"
     "``subsample`` translates only under ``bootstrap_type='Bernoulli'``, at\n"
     "CatBoost's 0.66 when unset: CatBoost's default MVS and Bayesian\n"
-    "bootstraps weight rows by gradient, which no bonsai sampler does.",
+    "bootstraps weight rows by gradient, which no bonsai sampler does.\n"
+    "A ``model_shrink_rate`` above 0 sets ``booster.model_shrink_init``,\n"
+    "since CatBoost scales the initial score with the trees. Under a\n"
+    "``monotone_constraints`` that constrains a feature, an unset rate\n"
+    "translates as the one CatBoost sets by itself: 0.01, or 0.2 in\n"
+    "``Decreasing`` mode.",
     call='{"depth": 6, "border_count": 254}',
     result="Params(bin_mapper=BinMapper(max_bin=255), tree=Tree(max_depth=6), "
     "dispatch=Dispatch(grower_name='levelwise'))",
@@ -1000,7 +1074,11 @@ to_catboost.__doc__ = _doc(
     "``quantile`` objectives raise, since their CatBoost spellings carry a\n"
     "parameter. The bernoulli sampler goes out as\n"
     "``bootstrap_type='Bernoulli'`` and all_rows as ``'No'``; the goss\n"
-    "sampler, which CatBoost lacks, raises.",
+    "sampler, which CatBoost lacks, raises. A ``booster.model_shrink_rate``\n"
+    "above 0 goes out only with ``booster.model_shrink_init=True``, the one\n"
+    "form CatBoost has, and raises otherwise. Under a monotone constraint an\n"
+    "unset rate goes out as ``model_shrink_rate=0.0``, since CatBoost would\n"
+    "set 0.01 by itself.",
     call='[("bin_mapper.max_bin", 255)]',
     result="{'border_count': 254}",
 )
@@ -1092,8 +1170,12 @@ def _fill_foreign_defaults(lib: _Library, stated: Mapping[str, Any], translated:
             continue
         if knob.when is not None and not knob.when.holds(stated):
             continue
-        if knob.is_read(translated):
-            translated.setdefault(knob.native, knob.inbound(knob.foreign_default))
+        default = knob.foreign_default_under(translated)
+        if default is None or knob.native in translated or not knob.is_read(translated):
+            continue
+        translated[knob.native] = knob.inbound(default)
+        if knob.is_binding(default):
+            translated.update(knob.forces)
 
 
 def _to_library(
@@ -1117,6 +1199,8 @@ def _to_library(
             _closed_lookup(knob.native, dict.fromkeys(knob.switched), value)
             out.update(lib.switch_pairs(knob.native, value))
             continue
+        if unmet := knob.unmet_presumption(value, items):
+            raise ValueError(f"{key} value {value!r} has no {lib.name} counterpart unless {unmet}")
         out.update(knob.outbound_pairs(value))
     _reject_unmappable(unmappable, strict, "bonsai", lib.name)
     return {**out, **_bonsai_defaults(lib, items)}
@@ -1127,7 +1211,9 @@ def _bonsai_defaults(lib: _Library, items: Mapping[str, Any]) -> dict[str, Any]:
     library defaults differently, where both sides read it."""
     out: dict[str, Any] = {}
     for knob in lib.knobs:
-        if knob.foreign_default is None or knob.native in items or not knob.is_read(items):
+        if knob.native in items or not knob.is_read(items):
+            continue
+        if knob.foreign_default_under(items) is None:
             continue
         default = _registry_default(knob.native)
         if not knob.is_inert(default):
