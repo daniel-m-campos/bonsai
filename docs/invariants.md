@@ -232,7 +232,7 @@ The level finder's scan by feature is find's path only on an x86-64 host without
 
 ### level-score-is-the-projected-objective
 
-Under a monotone constraint the level finder's gain for a candidate is the regularised objective of the leaf table that candidate would leave once projected, minus the same for the frontier as it stands. The winner is therefore the cut whose finished table is best, not the cut whose unconstrained children are. Checked against the definition written out with project_monotone, over frontiers one to eight nodes wide with empty nodes, missing values, both signs, free and constrained earlier levels, and a hessian floor that leaves nodes unsplit.
+Under a monotone constraint the level finder's gain for a candidate is the regularized objective of the leaf table that candidate would leave once projected, minus the same for the frontier as it stands. The winner is therefore the cut whose finished table is best, not the cut whose unconstrained children are. Checked against the definition written out with project_monotone, over frontiers one to eight nodes wide with empty nodes, missing values, both signs, free and constrained earlier levels, and a hessian floor that leaves nodes unsplit.
 
 - enforced by: [`HistogramLevelSplitFinder: a projected gain is the projected table's `](../tests/unit/test_split_level.cpp)
 
@@ -268,7 +268,7 @@ The flattened node table and ObliviousTree::leaf_for agree on one numbering. The
 
 ### pooled-chain-scores-the-projected-table
 
-The level finder never builds a candidate's projected leaf table. It pools each chain one leaf at a time and scores the blocks, and that number is the regularised objective of the table project_monotone would produce from the same leaves under hessian plus lambda_l2 weights. So the gain a level is chosen on is the gain its finished, projected table delivers.
+The level finder never builds a candidate's projected leaf table. It pools each chain one leaf at a time and scores the blocks, and that number is the regularized objective of the table project_monotone would produce from the same leaves under hessian plus lambda_l2 weights. So the gain a level is chosen on is the gain its finished, projected table delivers.
 
 - enforced by: [`MonotoneChains: pooling a chain scores the projected table`](../tests/unit/test_monotone.cpp)
 

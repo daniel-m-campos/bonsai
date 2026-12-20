@@ -243,7 +243,7 @@ TEST_CASE("MonotoneChains: projected scoring stops at six constrained levels",
 // INVARIANT: pooled-chain-scores-the-projected-table
 // The level finder never builds a candidate's projected leaf table. It pools
 // each chain one leaf at a time and scores the blocks, and that number is the
-// regularised objective of the table project_monotone would produce from the
+// regularized objective of the table project_monotone would produce from the
 // same leaves under hessian plus lambda_l2 weights. So the gain a level is
 // chosen on is the gain its finished, projected table delivers.
 TEST_CASE("MonotoneChains: pooling a chain scores the projected table",

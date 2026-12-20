@@ -338,7 +338,7 @@ TEST_CASE("HistogramLevelSplitFinder: a cut the projection takes back loses to o
         CHECK(s.gain == 0.25);
         CHECK(same_split(s, HistogramLevelSplitFinder::find_by_feature(root, cfg)));
     }
-    SECTION("the constraint the cut honours leaves its gain whole")
+    SECTION("the constraint the cut honors leaves its gain whole")
     {
         cfg.monotone_constraints = {-1, 0};
         SplitOutput const s      = HistogramLevelSplitFinder::find(root, cfg);
@@ -355,7 +355,7 @@ TEST_CASE("HistogramLevelSplitFinder: a cut the projection takes back loses to o
 
 // INVARIANT: level-score-is-the-projected-objective
 // Under a monotone constraint the level finder's gain for a candidate is the
-// regularised objective of the leaf table that candidate would leave once
+// regularized objective of the leaf table that candidate would leave once
 // projected, minus the same for the frontier as it stands. The winner is
 // therefore the cut whose finished table is best, not the cut whose
 // unconstrained children are. Checked against the definition written out with
