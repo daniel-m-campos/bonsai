@@ -143,6 +143,30 @@ def test_a_plain_model_does_not_continue_under_shrinkage(tmp_path):
         _regressor(SHRINK, n_iters=3).fit(xt, yt, init_model=path)
 
 
+def test_a_cut_the_stored_leaves_no_longer_hold_is_refused():
+    """A cut that has faded past 2^64 raises; a nearer one is still the fit of its rounds."""
+    xt, yt, xv, _ = _data()
+    halving = {"booster.model_shrink_rate": 2.5}
+    est = _regressor(halving, n_iters=100).fit(xt, yt)
+    assert np.all(np.isfinite(est.predict(xv)))
+    np.testing.assert_allclose(
+        est.predict(xv, num_iteration=60),
+        _regressor(halving, n_iters=60).fit(xt, yt).predict(xv),
+        rtol=2e-5,
+        atol=2e-5,
+    )
+    with pytest.raises(ValueError, match="faded past"):
+        est.predict(xv, num_iteration=10)
+    with pytest.raises(ValueError, match="faded past"):
+        list(est.staged_predict(xv))
+
+
+def test_a_fit_that_fades_past_the_record_is_refused_before_it_starts():
+    xt, yt, _, _ = _data(n=200)
+    with pytest.raises((ValueError, RuntimeError), match="fade below"):
+        _regressor({"booster.model_shrink_rate": 2.5}, n_iters=1200).fit(xt, yt)
+
+
 @pytest.mark.parametrize(
     ("params", "word"),
     [

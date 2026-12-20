@@ -531,10 +531,15 @@ LoadedBooster load_booster_bytes(std::vector<uint8_t> const &bytes,
                                      ? std::string{"model: bad magic"}
                                      : std::format("model: bad magic in '{}'", source));
     }
-    if (auto const version = root.at("version").get<uint32_t>();
-        version != k_format_version && version != k_shrunk_version)
+    auto const version = root.at("version").get<uint32_t>();
+    if (version != k_format_version && version != k_shrunk_version)
     {
         throw std::runtime_error("model: unsupported format version");
+    }
+    if ((version == k_shrunk_version) != root.contains(k_model_shrink))
+    {
+        throw std::runtime_error(
+            "model: format version disagrees with the model_shrink record");
     }
 
     LoadedBooster out;

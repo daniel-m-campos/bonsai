@@ -302,6 +302,12 @@ find scans one feature at a time only on an x86-64 host without AVX2, so no test
 
 - enforced by: [`HistogramNodeSplitFinder: the scan by feature matches the lanes to the bit`](../tests/unit/test_split_node.cpp)
 
+### shrunk-cut-is-held-or-refused
+
+A stored leaf is a float, so a shrunk model holds its cuts only as far back as the leaves do: a cut whose rounds have faded past 2^64 against the model's last round raises, and every cut nearer than that is still the fit of that many rounds. The whole model is right however far it has faded.
+
+- enforced by: [`ModelShrink: a cut the stored leaves no longer hold is refused`](../tests/unit/test_model_shrink.cpp)
+
 ### shrunk-init-loses-an-uncentered-target
 
 Shrinking the initial score with the trees, as CatBoost does, makes every round re-learn the part of the target mean the factor took away, so on a target far from zero the fit settles short of the mean by many times the target's spread. Shrinking the trees toward the initial score, the default, does not depend on where the target sits.

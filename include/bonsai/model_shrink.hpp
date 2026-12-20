@@ -5,15 +5,27 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
+#include <format>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace bonsai
 {
 
-// Refuses a shrinkage setting no fit can honor: an unknown mode, a factor
-// that is not positive, or DART, which rescales earlier trees by its own rule.
+inline constexpr double k_model_shrink_floor = 0x1p-960;
+
+[[noreturn]] inline void refuse_model_shrink_fade()
+{
+    throw ConfigError("config: [booster].model_shrink_rate: the first round would "
+                      "fade below 2^-960 of its fitted value; lower the rate, "
+                      "learning_rate or n_iters");
+}
+
+// Refuses a shrinkage setting no fit can honor: an unknown mode, a factor not
+// positive, a fade under the floor, or DART, which rescales earlier trees.
 inline void require_model_shrink(BoosterConfig const &config)
 {
     bool const decreasing = config.model_shrink_mode == "decreasing";
@@ -38,6 +50,13 @@ inline void require_model_shrink(BoosterConfig const &config)
         throw ConfigError("config: [booster].model_shrink_rate: times learning_rate "
                           "must be under 1 in constant mode");
     }
+    double const factor = 1.0 - (static_cast<double>(config.model_shrink_rate) *
+                                 static_cast<double>(config.learning_rate));
+    if (!decreasing && (static_cast<double>(config.n_iters) - 1.0) * std::log2(factor) <
+                           std::log2(k_model_shrink_floor))
+    {
+        refuse_model_shrink_fade();
+    }
     if (config.dart_drop_rate > 0.0F)
     {
         throw ConfigError("config: [booster].model_shrink_rate cannot be combined "
@@ -50,9 +69,10 @@ inline void require_model_shrink(BoosterConfig const &config)
 // gradients; `kept` is the running product, so the tree of round t weighs
 // kept[n - 1] / kept[t] in the model of n rounds. A tree is stored once, at
 // stored_scale(round), and the model of the first n rounds is model_scale(n)
-// times their stored sum: a model cut at n is the fit of n rounds, for every
-// n. end_fit moves the base so model_scale is exactly 1 at full length, which
-// leaves a plain sum of trees. An empty record answers 1 everywhere.
+// times their stored sum: a model cut at n is the fit of n rounds, or raises
+// once they fade past 2^64, further than a float leaf holds. end_fit moves
+// the base so model_scale is exactly 1 at full length, which leaves a plain
+// sum of trees. An empty record answers 1 everywhere.
 // Broken by scaling stored leaves without moving `base` by the same number.
 // Pinned by the "ModelShrink" cases in tests/unit/test_model_shrink.cpp.
 class ModelShrink
@@ -102,12 +122,17 @@ class ModelShrink
         {
             return 1.0F;
         }
-        float const  now    = factor(round);
-        double const before = kept_.empty() || round == 0
-                                  ? 1.0
-                                  : kept_[std::min(round, kept_.size()) - 1];
+        float const  now     = factor(round);
+        double const before  = kept_.empty() || round == 0
+                                   ? 1.0
+                                   : kept_[std::min(round, kept_.size()) - 1];
+        double const product = before * static_cast<double>(now);
+        if (product < k_model_shrink_floor)
+        {
+            refuse_model_shrink_fade();
+        }
         kept_.resize(round, before);
-        kept_.push_back(before * static_cast<double>(now));
+        kept_.push_back(product);
         return now;
     }
 
@@ -124,7 +149,15 @@ class ModelShrink
             return 1.0;
         }
         assert(n_rounds <= kept_.size());
-        return (n_rounds == 0 ? 1.0 : kept_[n_rounds - 1]) / base_;
+        double const scale = (n_rounds == 0 ? 1.0 : kept_[n_rounds - 1]) / base_;
+        if (scale > k_cut_scale_cap)
+        {
+            throw std::invalid_argument(std::format(
+                "model shrinkage: a cut at round {} reads rounds that have faded past "
+                "2^64 against the model's last round, further than a stored leaf holds",
+                n_rounds));
+        }
+        return scale;
     }
 
     // Holds stored_scale(round) under 2^32 by dropping the base in powers of
@@ -177,7 +210,8 @@ class ModelShrink
     }
 
   private:
-    static constexpr double k_stored_scale_cap = 4294967296.0;
+    static constexpr double k_stored_scale_cap = 0x1p32;
+    static constexpr double k_cut_scale_cap    = 0x1p64;
 
     float               rate_          = 0.0F;
     float               learning_rate_ = 0.0F;
