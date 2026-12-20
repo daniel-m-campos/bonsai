@@ -32,7 +32,7 @@ Why they disagree: a feature can be split on often, with each split removing lit
 
 The one design decision: gain must be **recorded at grow time**, because it's not reconstructible from a stored tree (the tree keeps thresholds and leaf values, not the histograms that produced them). So:
 
-- Growers stamp each split's gain the moment they create an internal node: the `split_gains` bookkeeping next to `split_bins` in [`src/grower_impl.hpp`](../../src/grower_impl.hpp); `DenseTree` carries them per node id, `ObliviousTree` per level, and both serialize. Gains have been in the model format since v5; the format is at v7 today (`k_format_version`, [`src/io/model.cpp`](../../src/io/model.cpp)).
+- Growers stamp each split's gain the moment they create an internal node: the `split_gains` bookkeeping next to `split_bins` in [`src/grower_impl.hpp`](../../src/grower_impl.hpp); `DenseTree` carries them per node id, `ObliviousTree` per level, and both serialize. Gains have been in the model format since v5; the format is at v7 today, and v8 for a model fitted with [model shrinkage](6-regularization-and-constraints.md#model-shrinkage) (`k_format_version`, [`src/io/model.cpp`](../../src/io/model.cpp)).
 - Accumulation is a ~20-line walk: `detail::accumulate_importance` in [`include/bonsai/detail/ensemble_ops.hpp`](../../include/bonsai/detail/ensemble_ops.hpp): for each internal node, `out[feature] += 1` or `+= gain`. That is the entire feature.
 - Surfaces: `bonsai importance --model m.msgpack` ([`src/cli/importance.cpp`](../../src/cli/importance.cpp)) prints the sorted table; Python exposes `Model.feature_importance(type)`, the raw `BonsaiRegressor.importance(type)`, and sklearn-style `feature_importances_` (gain, normalized to sum to 1).
 
