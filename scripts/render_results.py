@@ -173,7 +173,7 @@ FONT = "font-family='IBM Plex Sans,system-ui,sans-serif'"
 
 @dataclasses.dataclass(frozen=True)
 class ChartScheme:
-    """The site colour scheme one chart variant is drawn for; the values
+    """The site color scheme one chart variant is drawn for; the values
     mirror the role tokens in docs/stylesheets/bonsai.css."""
 
     suffix: str
@@ -214,7 +214,7 @@ def _text(
 def bar_chart(fname: str, title: str, rows: list[tuple[str, float, str]], x_max: float, note: str):
     """Horizontal bars: rows = (label, value, annotation); lower is better.
 
-    One file per site colour scheme, `<stem>-light.svg` and `<stem>-dark.svg`,
+    One file per site color scheme, `<stem>-light.svg` and `<stem>-dark.svg`,
     referenced together by `chart_pair` so the page shows the one that matches.
     """
     stem = fname.removesuffix(".svg")
@@ -232,7 +232,7 @@ def chart_pair(fname: str, alt: str) -> str:
 
 
 def _bar_color(scheme: ChartScheme, label: str) -> str:
-    """The library's colour, by name or by variant prefix."""
+    """The library's color, by name or by variant prefix."""
     if label.startswith("bonsai"):
         return scheme.bonsai
     for lib, color in LIB_COLOR.items():

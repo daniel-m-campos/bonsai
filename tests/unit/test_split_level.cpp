@@ -503,7 +503,7 @@ TEST_CASE("HistogramLevelSplitFinder: single-parent frontier reproduces node fin
 // INVARIANT: level-finder-reads-own-feature-totals
 // The level finder reads each parent's right side and parent score from the
 // feature's own histogram, so a feature whose float cells sum differently
-// from its neighbours offers no phantom cut on an empty side.
+// from its neighbors offers no phantom cut on an empty side.
 TEST_CASE("HistogramLevelSplitFinder: scores each feature against its own totals",
           "[split][level][totals]")
 {

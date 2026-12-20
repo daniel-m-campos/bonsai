@@ -93,11 +93,11 @@ TEST_CASE("ObliviousGrower: level with no gain stops growth before max_depth",
 // The levelwise (oblivious) grower rejects interaction constraints at
 // construction rather than silently ignoring them, on both the CPU and CUDA
 // engines: the throw is in the shared template, so an engine cannot opt out
-// of it. Monotone constraints are honoured rather than rejected, by
+// of it. Monotone constraints are honored rather than rejected, by
 // project_monotone; interaction constraints have no equivalent projection,
 // because they constrain which features may share a path rather than how
 // leaf values are ordered.
-TEST_CASE("ObliviousGrower: rejects constraints it cannot honour at construction",
+TEST_CASE("ObliviousGrower: rejects constraints it cannot honor at construction",
           "[grower][oblivious][ctor][invariant]")
 {
     SECTION("a monotone direction is accepted")

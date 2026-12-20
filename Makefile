@@ -88,7 +88,7 @@ clean:  ## Remove build/, build-cuda/, and build-asan/.
 	@rm -rf build build-cuda build-asan
 
 # Ruff and ty, pinned the way LLVM is: tool drift breaks CI, not the code.
-# No paths: both walk the tree honouring .gitignore, Markdown fences included.
+# No paths: both walk the tree honoring .gitignore, Markdown fences included.
 RUFF_VERSION := 0.16.7
 TY_VERSION := 0.0.81
 

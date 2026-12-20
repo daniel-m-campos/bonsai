@@ -29,7 +29,7 @@ def _half_zero_weights(seed=1):
     return np.random.default_rng(seed).permutation(np.arange(N_ROWS) % 2).astype(np.float32)
 
 
-def _relabelled(y, weights, value):
+def _relabeled(y, weights, value):
     """``y`` with every zero-weight row's label replaced by ``value``."""
     out = y.copy()
     out[weights == 0] = value
@@ -57,7 +57,7 @@ def test_regressor_ignores_the_label_of_a_zero_weight_row(objective, grower):
             n_threads=2,
         )
         return model.fit(
-            X, _relabelled(y, weights, zero_weight_label), sample_weight=weights
+            X, _relabeled(y, weights, zero_weight_label), sample_weight=weights
         ).predict(X)
 
     np.testing.assert_array_equal(predictions(100.0), predictions(0.0))
@@ -71,7 +71,7 @@ def test_regressor_ignores_the_labels_of_a_zero_weight_row_for_every_target():
     def predictions(zero_weight_label):
         model = bonsai.BonsaiRegressor(n_iters=10, learning_rate=0.3, max_depth=3, n_threads=2)
         return model.fit(
-            X, _relabelled(Y, weights, zero_weight_label), sample_weight=weights
+            X, _relabeled(Y, weights, zero_weight_label), sample_weight=weights
         ).predict(X)
 
     np.testing.assert_array_equal(predictions(100.0), predictions(-100.0))
@@ -86,7 +86,7 @@ def test_classifier_ignores_the_label_of_a_zero_weight_row(n_classes):
     def probabilities(zero_weight_label):
         model = bonsai.BonsaiClassifier(n_iters=10, learning_rate=0.3, max_depth=3, n_threads=2)
         return model.fit(
-            X, _relabelled(y, weights, zero_weight_label), sample_weight=weights
+            X, _relabeled(y, weights, zero_weight_label), sample_weight=weights
         ).predict_proba(X)
 
     np.testing.assert_array_equal(probabilities(0), probabilities(n_classes - 1))

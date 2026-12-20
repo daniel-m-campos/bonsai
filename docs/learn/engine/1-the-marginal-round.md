@@ -1,6 +1,6 @@
 # E1. The marginal round
 
-At 16M rows, one CatBoost boosting round took 77 milliseconds and one bonsai round took 155. This case cut the bonsai round to 104 milliseconds, after an earlier round had cancelled the kernel rewrite we set out to write. The discipline that did it is instrument-first: price a change from measurement before you build it, and treat every refutation as a result.
+At 16M rows, one CatBoost boosting round took 77 milliseconds and one bonsai round took 155. This case cut the bonsai round to 104 milliseconds, after an earlier round had canceled the kernel rewrite we set out to write. The discipline that did it is instrument-first: price a change from measurement before you build it, and treat every refutation as a result.
 
 This round was one lap in a longer campaign. Earlier rounds had already cut the 16M x 100 fit from about 43 to 26.9 seconds, and XGBoost-GPU measured 27.9 seconds in [decision 52](../../decisions.md). What remained was the per-round cost, and that is where CatBoost still led.
 
@@ -36,7 +36,7 @@ So the division of labor: the peel tells you the wait, the events tell you the w
 
 With the peel in place, the numbers separated. The find kernel costs 0.17 seconds at 16M, not 8.4. The 8.4 seconds was the profiler's opening sync catching the previous level's histogram kernels as they drained.
 
-The real GPU cost was the histogram build. It already sums in float shared memory, using double only for a bounded cross-chunk merge, so the obvious precision lever was already spent. Every banked hypothesis for the kernel rewrite was refuted by one measurement. The rewrite was cancelled before any kernel code existed.
+The real GPU cost was the histogram build. It already sums in float shared memory, using double only for a bounded cross-chunk merge, so the obvious precision lever was already spent. Every banked hypothesis for the kernel rewrite was refuted by one measurement. The rewrite was canceled before any kernel code existed.
 
 This also fixed the target. With the histogram build as the real cost, the round has a floor. It is ingest transfer plus kernel compute plus one per-level sync the control plane cannot avoid. When every remaining host-or-device placement saves less than the run-to-run noise of the round, moving work between host and device cannot help, and only faster kernels can.
 
@@ -86,6 +86,6 @@ You can watch this loop on any machine with a CUDA device. Set the environment v
 
 ## The record
 
-- Decisions: [62](../../decisions.md) (the cancelled kernel round), [71](../../decisions.md) (the target named), and [72](../../decisions.md) (the campaign and its close-out).
+- Decisions: [62](../../decisions.md) (the canceled kernel round), [71](../../decisions.md) (the target named), and [72](../../decisions.md) (the campaign and its close-out).
 - Evidence: [the 16M GPU frontier](../../../benchmarks/gpu-pareto-16M-2026-07.md), superseded in place, with git history holding the decision-72 measurement. [Guide chapter 11](../../guide/11-performance-engineering.md) summarizes the same round among the campaign's moves.
 - Later: [decision 78](../../decisions.md) re-ran the frontier after the device-resident objective and cut the round to 64 ms.

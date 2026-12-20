@@ -1,5 +1,5 @@
 // CUDA grower parity tests. Compiled in every build; each case SKIPs at
-// runtime unless cuda_available(). GPU histograms accumulate quantised
+// runtime unless cuda_available(). GPU histograms accumulate quantized
 // gradients in int64 cells, so a device fit is bit-reproducible on one
 // device and build; the host accumulates in float, so host-vs-device
 // comparisons are tolerance-based. A configuration the device cannot hold
@@ -1284,7 +1284,7 @@ TEST_CASE("CudaObliviousGrower rejects constraints at construction",
 {
     // Construction-time contract (shared with the CPU levelwise grower); the
     // engine allocates lazily, so this pins the ConfigError on every build,
-    // device or not — no SKIP. Monotone constraints are honoured on this
+    // device or not, with no SKIP. Monotone constraints are honored on this
     // grower, so only interaction constraints throw.
     TreeConfig mono;
     mono.monotone_constraints = {+1};

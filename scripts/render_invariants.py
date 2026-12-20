@@ -16,7 +16,7 @@ Python tests use `# INVARIANT: <id>` above the `def`, same shape.
 The residue is real and is not hidden: build flags, packaging matrices,
 negative claims about nondeterminism, and decisions are all contracts no
 unit test can hold. Those live hand-written in docs/invariants.src.md and
-render into their own section, labelled asserted rather than enforced, so
+render into their own section, labeled asserted rather than enforced, so
 a reader can tell at a glance which promises have a gate behind them.
 
     python3 scripts/render_invariants.py           # rewrite the page

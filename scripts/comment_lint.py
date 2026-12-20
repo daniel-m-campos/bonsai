@@ -17,7 +17,7 @@ constant being documented. A hardware claim with no number is not evidence:
 measure it or drop it.
 
 `// sync:` carries a concurrency or ordering constraint whose violation is a
-race, undefined behaviour, or a silently wrong answer. The block must NAME a
+race, undefined behavior, or a silently wrong answer. The block must NAME a
 construct from SYNC_VOCAB and that construct must appear in the file's code.
 A comment that cannot name the primitive it guards is prose, not a sync
 constraint.

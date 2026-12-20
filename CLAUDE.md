@@ -14,7 +14,7 @@ Working agreement for agents in this repository. Where content lives is governed
 | tag | carries | admission test |
 |---|---|---|
 | `// perf:` | a measurement or hardware or build fact | the block or the declaration under it contains a number. A hardware claim with no number is not evidence, so measure it or drop it |
-| `// sync:` | a concurrency or ordering constraint whose violation is a race, undefined behaviour, or a silently wrong answer | the block names a construct from the lint's vocabulary AND that construct appears in the file's code |
+| `// sync:` | a concurrency or ordering constraint whose violation is a race, undefined behavior, or a silently wrong answer | the block names a construct from the lint's vocabulary AND that construct appears in the file's code |
 | `// ffi:` | a Python boundary constraint (GIL, capsule ownership, DLPack lifetime) | only `src/python/` may carry it, and it names a boundary construct the file uses |
 
 - Structural beats tagged, always. Before writing `// sync:`, try to make the constraint impossible: hoist the throwing validation above the parallel region, funnel device placement through one call site. A constraint that cannot be violated needs no comment. Adding a tag is the fallback, and adding a fourth tag means designing its admission test first.
