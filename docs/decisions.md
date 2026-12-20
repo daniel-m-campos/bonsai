@@ -3154,3 +3154,37 @@ With the initial score shrunk, bonsai reads between 0.0016 under and 0.0022 over
 **Not covered.** The production recipe was not rerun here; its 1.5% is the requester's CatBoost reading. `decreasing` mode has no CatBoost parity row, only its arithmetic pinned by tests. The pass was timed on one Arm host and one Jetson, on no x86 host and no discrete GPU. A fit whose factor is far below 1 for hundreds of rounds takes the kept product toward the bottom of double range, where a model cut at an early round loses precision; the stored leaves themselves are rebased by powers of two to stay in float range (test "a fit that forgets fast keeps its stored leaves in range").
 
 **Reopener.** A suite of constrained fits, not one dataset, where a default rate would have been right more often than wrong. Staged or cut prediction of a shrunk model on a device-resident Dataset as the cost that matters. A shrunk fit whose more even trees make the fill the bottleneck.
+
+## 183. 2.13.0 measures the two CPU standings axes again on the 9575F, where each cpu-tall pairing reads as a tie, and carries the other eight (adopted)
+
+**Decision.** The 2.13.0 standings measure cpu-tall and cpu-wide again at 5298f8f5 on one rented pod, carry the seven GPU axes and quality-grinsztajn forward from their last measurement, and measure the code axis locally at the same sha. The release holds two source changes: the level score on the projected leaf table (decision 181) and model shrinkage (decision 182). No standings cell sets a monotone constraint or a shrink rate, and no model hash moves on the host or the device. Decision 175 measures an axis again when a change reaches a cell of it, and one does: with no constraint the host level scan now asks of each feature whether it is scored on pooled chains, and the levelwise cells of both CPU axes run that scan. Decision 175 also has a minor release refresh every axis. This one does not, on the maintainer's call: the two features run in no cell, so a refresh would re-time the kernels and the host loop each GPU cell already ran, on whichever host the pod drew.
+
+**Why the GPU axes are carried.** A device fit with no constraint launches `level_find_kernel` with the arguments it had, and the pooled scan is a second kernel that such a fit never launches. The booster's round opens with a shrink step that returns at once when the rate is 0, and a model with no shrink record predicts and explains at a scale of exactly one. At the tree of 5298f8f5 `cuda_depthwise`, `cuda_levelwise` and `cuda_leafwise` print `e1a5391a7beea349`, `56c3d85ec0e37094` and `d4d1539061bd3d36` on a Jetson Orin Nano, three runs each, as they did at 2.12.2's source. quality-grinsztajn reports the quality of host models, and the models are the same bytes: depthwise, leafwise and levelwise print `f798c1010c459ccc`, `10b7b8e8a1b324f8` and `835518e76e3f2cb0` on an M2 as at 2.12.2's source, and 21 models across seven objectives and the three growers are byte-equal.
+
+**Measured: the CPU axes.** One RTX PRO 6000 Blackwell Server Edition pod for about 25 minutes, host AMD EPYC 9575F (a 31.1-core quota), 12 threads, every library on that pod. The quota gate read 3.6% of enforcement periods throttled around cpu-tall's first fit and 0.7% around cpu-wide's, against a limit of 5%. Fit seconds, min over reps:
+
+| axis | cell | reps | bonsai depthwise | bonsai leafwise | bonsai levelwise | XGBoost | LightGBM | CatBoost |
+|---|---|---|---|---|---|---|---|---|
+| cpu-tall | 2,097,152 x 128 | 4 | 7.29 | 8.82 | 7.15 | 7.69 | 10.20 | 8.42 |
+| cpu-wide | 16,384 x 16,384 | 2 | 26.60 | 30.60 | 35.32 | 98.24 | 44.34 | 59.83 |
+
+Every arm of both axes returns the r2 its 2.12.2 row holds. The 2.12.2 rows came from an EPYC 9554, so these seconds are not a delta against them. On that host the reference libraries read 14 to 20 s on cpu-tall; on this one they read 7.7 to 10.2 s. bonsai's three growers read 8.2 to 9.4 s there and 7.2 to 8.8 s here. The results page therefore reads each cpu-tall pairing as a tie where 2.12.2's page read a lead: depthwise 7.3 s against XGBoost 7.7, leafwise 8.8 against LightGBM 10.2, levelwise 7.1 against CatBoost 8.4. The page calls a margin a tie when it sits inside the larger of the two arms' spread over reps, and on this pod bonsai's four depthwise reps read 7.29 to 8.88 s and its levelwise reps 7.15 to 9.01 s. This part has read this way before: decision 152 drew a 9575F at the same quota and recorded depthwise 7.08 against XGBoost 7.05, and decision 144 read depthwise 9% behind there. Every cpu-wide pairing still leads.
+
+**Measured: the release's own deltas.** The pod's GPU A/B, the 2.12.2 wheel against the source build at two reps, min fit seconds: `cuda_depthwise` 0.390 to 0.410 at 1M x 100 and 2.839 to 2.790 at 16M x 100, `cuda_levelwise` 0.411 to 0.429 and 2.725 to 2.717, r2 equal in every pair. The first reads 5.1% over, past the gate's 5% band, and all of it is ingest (0.064 to 0.081 s), which neither change touches; its train seconds read 0.326 to 0.319. That file registers under gpu-tall, which is carried, so it is quoted here and not committed. Two interleaved readings with more reps, one fit process at a time, the builds alternating and their order flipped each rep:
+
+| host | cell | grower | before | 5298f8f5 | delta |
+|---|---|---|---|---|---|
+| Jetson Orin Nano, device | 1,000,000 x 64, 100 rounds | `cuda_levelwise` | 2.193 | 2.197 | +0.2% |
+| Jetson Orin Nano, device | 1,000,000 x 64, 100 rounds | `cuda_depthwise` | 1.841 | 1.837 | -0.2% |
+| M2, 4 threads | 400,000 x 254, 60 rounds | levelwise | 3.387 | 3.380 | -0.2% |
+| M2, 4 threads | 400,000 x 254, 60 rounds | depthwise | 3.752 | 3.740 | -0.3% |
+
+Min over four processes an arm on the Jetson and six on the M2, each process the shorter of two fits, predictions equal in every pair. The M2's "before" is the 2.12.2 wheel. The Jetson's is the build decision 181 used as its control: its `src/cuda` is 2.12.2's, and eight host files predate 2.12.2.
+
+**Rejected.** Carrying the two CPU axes with the other eight: the stamp would have had to say the change cannot reach them, and it reaches the levelwise cell of each. A full refresh: about three and a half hours of a GPU pod and a CPU pod to time code the release does not change on any GPU cell. Measuring the two axes a second time to see whether another draw reads a lead: the rows are what the pod drew, and choosing among draws is the practice the protocol exists to stop.
+
+**Not covered.** No x86 host timed the unconstrained level scan before against after on one pod; the readings above are an Arm host and a Jetson, and the CPU rows moved to another host, so no column of the standings shows what 2.13.0 changed. cpu-wide has two reps. The GPU rows date from 2.11.0 and have now been carried across two minor releases, which is the staleness decision 175's reopener names: a full refresh is due at the next minor.
+
+**Reopener.** A same-pod reading on an x86 host that puts an unconstrained levelwise fit over 2.12.2's. A cpu-tall draw on this part, at more reps, that resolves a pairing either way.
+
+Standings: cpu-tall
