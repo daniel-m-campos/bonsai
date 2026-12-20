@@ -403,7 +403,8 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     void load_model_shrink(std::vector<double> kept, double base)
     {
         bool const sound =
-            kept.size() == n_iters() && std::isfinite(base) && base > 0.0 &&
+            kept.size() == n_iters() && base > 0.0 && base <= 1.0 &&
+            std::ranges::is_sorted(kept, std::greater{}) &&
             std::ranges::all_of(kept, [](double product)
                                 { return product > 0.0 && product <= 1.0; });
         if (!sound)
@@ -658,6 +659,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     {
         size_t const cols = n_features + 1;
         assert(out.size() == n * n_outputs_ * cols);
+        float const lr = round_rate(n_iters());
         parallel::for_each_index(
             n,
             [&](size_t i)
@@ -673,7 +675,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
                     }
                     for (double &v : phi)
                     {
-                        v *= round_rate(n_iters());
+                        v *= lr;
                     }
                     phi[n_features] += base_score(k, n_iters());
                 }
@@ -1414,7 +1416,7 @@ class Booster final : public Ensemble<Gr, Sa>
             predict_at(X, floats_out{out.data(), out.size()}, n_rounds);
             return;
         }
-        std::ranges::fill(out, init_score());
+        std::ranges::fill(out, this->base_score(0, 0));
     }
 
     float validation_loss(std::span<float const> scores,

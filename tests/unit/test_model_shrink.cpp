@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -638,6 +639,65 @@ TEST_CASE("ModelShrink: a fit that forgets fast keeps its stored leaves in range
     require_close(predictions(*tracked.booster, f), tracked.scores);
 }
 
+// INVARIANT: shrunk-cut-is-held-or-refused
+// A stored leaf is a float, so a shrunk model holds its cuts only as far back
+// as the leaves do: a cut whose rounds have faded past 2^64 against the
+// model's last round raises, and every cut nearer than that is still the fit
+// of that many rounds. The whole model is right however far it has faded.
+TEST_CASE("ModelShrink: a cut the stored leaves no longer hold is refused",
+          "[model_shrink][invariant]")
+{
+    Fixture const f("mse");
+    Config        cfg                = config_for("mse", "depthwise",
+                                                  {.rate = 1.0F, .mode = "constant", .init = false});
+    cfg.booster_config.learning_rate = 0.5F;
+    cfg.booster_config.n_iters       = 200;
+    Tracked tracked                  = fit_tracking(cfg, f, 200);
+    tracked.booster->end_fit();
+
+    require_close(predictions(*tracked.booster, f), tracked.scores);
+    require_close(predictions(*tracked.booster, f, 140),
+                  predictions(*fit(cfg, f, 140), f));
+
+    std::vector<float> out(k_rows);
+    CHECK_THROWS_AS(tracked.booster->predict_at(f.table.view(), out, 1),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(tracked.booster->predict_at(f.table.view(), out, 135),
+                    std::invalid_argument);
+    CHECK_NOTHROW(tracked.booster->predict_at(f.table.view(), out, 136));
+    std::vector<float> staged(200 * k_rows);
+    CHECK_THROWS_WITH(tracked.booster->predict_staged(f.table.view(), staged),
+                      Catch::Matchers::ContainsSubstring("faded past 2^64"));
+}
+
+TEST_CASE("ModelShrink: a fit that fades past the record's range is refused",
+          "[model_shrink][edge]")
+{
+    Config cfg                       = config_for("mse", "depthwise",
+                                                  {.rate = 1.0F, .mode = "constant", .init = false});
+    cfg.booster_config.learning_rate = 0.5F;
+
+    SECTION("at construction, from n_iters")
+    {
+        cfg.booster_config.n_iters = 962;
+        CHECK_THROWS_WITH(make_booster(cfg),
+                          Catch::Matchers::ContainsSubstring("2^-960"));
+        cfg.booster_config.n_iters = 961;
+        CHECK_NOTHROW(make_booster(cfg));
+    }
+    SECTION("at the round that crosses it, when rounds outrun n_iters")
+    {
+        ModelShrink shrink{cfg.booster_config};
+        for (size_t round = 0; round <= 960; ++round)
+        {
+            shrink.open_round(round);
+        }
+        CHECK(shrink.kept().back() == 0x1p-960);
+        CHECK_THROWS_AS(shrink.open_round(961), ConfigError);
+        CHECK(shrink.kept().size() == 961);
+    }
+}
+
 TEST_CASE("ModelShrink: a saved shrunk model continues as the unbroken fit does",
           "[model_shrink][fit]")
 {
@@ -719,6 +779,8 @@ TEST_CASE("ModelShrink: a loaded record must cover the model's rounds",
     CHECK_THROWS_AS(booster.load_model_shrink({1.0}, 1.0), std::invalid_argument);
     CHECK_THROWS_AS(booster.load_model_shrink({1.0, 0.9}, 0.0), std::invalid_argument);
     CHECK_THROWS_AS(booster.load_model_shrink({1.0, 1.5}, 1.0), std::invalid_argument);
+    CHECK_THROWS_AS(booster.load_model_shrink({0.8, 0.9}, 0.9), std::invalid_argument);
+    CHECK_THROWS_AS(booster.load_model_shrink({1.0, 0.9}, 2.0), std::invalid_argument);
     CHECK_NOTHROW(booster.load_model_shrink({1.0, 0.9}, 0.9));
 }
 
@@ -786,8 +848,29 @@ TEST_CASE("ModelShrink: only a shrunk model's file carries the record",
     CHECK(shrunk.at("config").at("booster_config").at("model_shrink_rate") == 0.5F);
     CHECK_FALSE(shrunk.at("config").at("booster_config").contains("model_shrink_init"));
 
+    auto const refusal = [](nlohmann::json const &root)
+    {
+        try
+        {
+            io::load_booster_bytes(nlohmann::json::to_msgpack(root), "");
+        }
+        catch (std::runtime_error const &error)
+        {
+            return std::string{error.what()};
+        }
+        return std::string{};
+    };
     auto later       = shrunk;
     later["version"] = 9;
-    CHECK_THROWS_WITH(io::load_booster_bytes(nlohmann::json::to_msgpack(later), ""),
-                      Catch::Matchers::ContainsSubstring("unsupported format version"));
+    CHECK(refusal(later) == "model: unsupported format version");
+
+    auto unstamped       = shrunk;
+    unstamped["version"] = 7;
+    auto stripped        = shrunk;
+    stripped.erase("model_shrink");
+    for (auto const &root : {unstamped, stripped})
+    {
+        CHECK(refusal(root) ==
+              "model: format version disagrees with the model_shrink record");
+    }
 }
