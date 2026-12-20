@@ -1056,7 +1056,8 @@ struct FrontierFeature
     size_t                 n_dirs       = 1;
     double                 parent_score = 0.0;
 
-    void stage(LevelParents const &lp, feature_id_t fid, size_t chain_len)
+    void stage(LevelParents const &lp, feature_id_t fid, LeafChains const &parents,
+               TreeConfig const &config)
     {
         size_t const n_parents = lp.frontier.size();
         n_bins                 = lp.front().hists[fid].prefix_size();
@@ -1064,14 +1065,21 @@ struct FrontierFeature
         prefix.assign(n_parents * n_bins, HistCell{});
         totals.assign(n_parents, HistCell{});
         missing.assign(n_parents, HistCell{});
-        low.resize(2 * chain_len);
-        high.resize(chain_len);
+        low.resize(2 * parents.chain_len);
+        high.resize(parents.chain_len);
         for (size_t const p : lp.populated)
         {
             auto const &hist = lp.frontier[p].hists[fid];
             totals[p] = hist.fill_prefix(std::span(prefix).subspan(p * n_bins, n_bins));
             missing[p] = hist.missing();
         }
+        parent_score =
+            chains_score(parents, low,
+                         [&](uint32_t p)
+                         {
+                             return score_leaf(totals[p].sum_grad, totals[p].sum_hess,
+                                               config.lambda_l1, config.lambda_l2);
+                         });
     }
 
     ChildLeaves children(size_t p, size_t b, bool default_left,
@@ -1086,26 +1094,6 @@ struct FrontierFeature
                             config.lambda_l1, config.lambda_l2, config.min_child_hess);
     }
 };
-
-double projected_parent_score(FrontierFeature &feature, LeafChains const &parents,
-                              TreeConfig const &config)
-{
-    double   total = 0.0;
-    uint32_t top   = 0;
-    for (size_t k = 0; k < parents.order.size(); ++k)
-    {
-        HistCell const &node = feature.totals[parents.order[k]];
-        top                  = pool_leaf(feature.low.data(), top,
-                                         score_leaf(node.sum_grad, node.sum_hess, config.lambda_l1,
-                                                    config.lambda_l2));
-        if ((k + 1) % parents.chain_len == 0)
-        {
-            total += pool_score(feature.low.data(), top);
-            top = 0;
-        }
-    }
-    return total;
-}
 
 double projected_gain(FrontierFeature &feature, LeafChains const &parents, size_t b,
                       bool default_left, int direction, TreeConfig const &config)
@@ -1133,9 +1121,8 @@ void update_best_for_projected_feature(LevelParents const  &lp,
         return;
     }
     static thread_local FrontierFeature feature;
-    feature.stage(lp, fid, mono.parents.chain_len);
-    int const direction  = monotone_constraint_of(config, fid);
-    feature.parent_score = projected_parent_score(feature, mono.parents, config);
+    feature.stage(lp, fid, mono.parents, config);
+    int const direction = monotone_constraint_of(config, fid);
     for (size_t b = 0; b < feature.n_bins; ++b)
     {
         for (size_t d = 0; d < feature.n_dirs; ++d)

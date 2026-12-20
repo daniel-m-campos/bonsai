@@ -2,6 +2,7 @@
 
 #include "bonsai/config/tree_config.hpp"
 #include "bonsai/histogram.hpp"
+#include "bonsai/monotone.hpp"
 #include "bonsai/row_view.hpp"
 #include "bonsai/types.hpp"
 #include <algorithm>
@@ -276,9 +277,7 @@ constexpr uint32_t pool_leaf(ScoreLeaf *stack, uint32_t top, ScoreLeaf leaf)
 }
 
 // A block's leaves share the block's own Newton step, so it scores as one
-// leaf of the summed statistics, and the total is the objective of the table
-// `project_monotone` would leave (INVARIANT
-// pooled-chain-scores-the-projected-table).
+// leaf of the summed statistics.
 constexpr double pool_score(ScoreLeaf const *stack, uint32_t top)
 {
     double total = 0.0;
@@ -289,13 +288,32 @@ constexpr double pool_score(ScoreLeaf const *stack, uint32_t top)
     return total;
 }
 
+// The objective of the table `project_monotone` would leave, each chain
+// pooled on a `stack` of chain_len leaves (INVARIANT
+// pooled-chain-scores-the-projected-table).
+template <typename LeafOf>
+double chains_score(LeafChains const &chains, std::span<ScoreLeaf> stack,
+                    LeafOf const &leaf_of)
+{
+    double total = 0.0;
+    for (size_t c = 0; c < chains.size(); ++c)
+    {
+        uint32_t top = 0;
+        for (uint32_t const leaf : chains[c])
+        {
+            top = pool_leaf(stack.data(), top, leaf_of(leaf));
+        }
+        total += pool_score(stack.data(), top);
+    }
+    return total;
+}
+
 // The chains one level cut grows while the frontier is walked in chain order.
 // A constrained cut extends the frontier's chain, each node's children
 // entering in the order the sign asks for; a free cut splits it in two, left
 // children in `low` and right in `high`. `low` holds up to twice the
 // frontier chain's length and `high` up to once. A cut no node can make
-// leaves `any_feasible` false and has no gain to offer: its halves sum to the
-// frontier's score only up to rounding.
+// leaves `any_feasible` false and has no gain to offer.
 struct CutChains
 {
     ScoreLeaf *low;

@@ -23,6 +23,16 @@ struct LeafChains
 {
     std::vector<uint32_t> order;
     size_t                chain_len = 1;
+
+    size_t size() const
+    {
+        return order.size() / chain_len;
+    }
+
+    std::span<uint32_t const> operator[](size_t c) const
+    {
+        return std::span(order).subspan(c * chain_len, chain_len);
+    }
 };
 
 LeafChains monotone_chains(std::span<int const> level_directions);

@@ -1166,20 +1166,14 @@ LevelChainsDev CudaDeviceContext::LevelPipeline::stage_chains(
     stage_monotone(monotone, config, n_features);
     chain_order.assign(chains.order);
     std::vector<ScoreLeaf> stack(chains.chain_len);
-    double                 parent_score = 0.0;
-    uint32_t               top          = 0;
-    for (size_t k = 0; k < chains.order.size(); ++k)
-    {
-        NodeTotals const &sums = level[chains.order[k]].sums;
-        top                    = pool_leaf(stack.data(), top,
-                                           score_leaf(sums.sum_grad, sums.sum_hess, config.lambda_l1,
-                                                      config.lambda_l2));
-        if ((k + 1) % chains.chain_len == 0)
-        {
-            parent_score += pool_score(stack.data(), top);
-            top = 0;
-        }
-    }
+    double const           parent_score =
+        chains_score(chains, stack,
+                     [&](uint32_t node)
+                     {
+                         NodeTotals const &sums = level[node].sums;
+                         return score_leaf(sums.sum_grad, sums.sum_hess,
+                                           config.lambda_l1, config.lambda_l2);
+                     });
     return {.monotone         = monotone.device(),
             .order            = chain_order.device(),
             .chain_len        = static_cast<uint32_t>(chains.chain_len),
