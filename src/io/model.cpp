@@ -84,8 +84,7 @@ constexpr std::array k_written_only_when_set{
 
 constexpr bool written_only_when_set(std::string_view leaf)
 {
-    return std::ranges::any_of(k_written_only_when_set,
-                               [leaf](std::string_view key) { return key == leaf; });
+    return std::ranges::contains(k_written_only_when_set, leaf);
 }
 
 template <typename Sub> void section_to_json(json &j, Sub const &s)

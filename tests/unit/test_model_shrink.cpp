@@ -15,13 +15,16 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -179,13 +182,13 @@ Tracked fit_tracking(Config const &cfg, Fixture const &f, size_t rounds)
     return out;
 }
 
-std::unique_ptr<ITrainableBooster> fit(Config const &cfg, Fixture const &f,
+std::unique_ptr<ITrainableBooster> fit(Config const &cfg, Dataset const &train,
                                        size_t rounds)
 {
     auto booster = make_booster(cfg);
     for (size_t r = 0; r < rounds; ++r)
     {
-        booster->update_one_iter(f.train);
+        booster->update_one_iter(train);
     }
     booster->end_fit();
     return booster;
@@ -199,23 +202,17 @@ std::vector<float> predictions(IBooster const &booster, Fixture const &f,
     return out;
 }
 
-void require_close(std::vector<float> const &got, std::vector<float> const &want)
+void require_close(std::vector<float> const &got, std::vector<float> const &want,
+                   double tolerance = 2e-5)
 {
-    REQUIRE(got.size() == want.size());
-    for (size_t i = 0; i < got.size(); ++i)
-    {
-        REQUIRE(got[i] == Catch::Approx(want[i]).epsilon(2e-5).margin(2e-5));
-    }
+    REQUIRE_THAT(got,
+                 Catch::Matchers::Approx(want).epsilon(tolerance).margin(tolerance));
 }
 
 double r_squared(std::vector<float> const &pred, std::vector<float> const &y)
 {
-    double mean = 0.0;
-    for (float const v : y)
-    {
-        mean += v;
-    }
-    mean /= static_cast<double>(y.size());
+    double const mean =
+        std::ranges::fold_left(y, 0.0, std::plus{}) / static_cast<double>(y.size());
     double residual = 0.0;
     double total    = 0.0;
     for (size_t i = 0; i < y.size(); ++i)
@@ -424,23 +421,21 @@ TEST_CASE("ModelShrink: a model cut at round k is the fit of k rounds",
 
     Fixture const f("mse");
     Config const  cfg  = config_for("mse", grower, shrink);
-    auto const    full = fit(cfg, f, 10);
+    auto const    full = fit(cfg, f.train, 10);
 
     std::vector<float> staged(10 * k_rows);
     full->predict_staged(f.table.view(), staged);
 
     for (size_t const k : {size_t{1}, size_t{2}, size_t{5}, size_t{10}})
     {
-        auto const               whole = fit(cfg, f, k);
+        auto const               whole = fit(cfg, f.train, k);
         std::vector<float> const want  = predictions(*whole, f);
         require_close(predictions(*full, f, k), want);
 
-        std::vector<float> const stage(
-            staged.begin() + static_cast<std::ptrdiff_t>((k - 1) * k_rows),
-            staged.begin() + static_cast<std::ptrdiff_t>(k * k_rows));
-        CHECK(stage == predictions(*full, f, k));
+        CHECK(std::ranges::equal(std::span{staged}.subspan((k - 1) * k_rows, k_rows),
+                                 predictions(*full, f, k)));
 
-        auto cut = fit(cfg, f, 10);
+        auto cut = fit(cfg, f.train, 10);
         cut->truncate(k);
         cut->end_fit();
         require_close(predictions(*cut, f), want);
@@ -454,7 +449,7 @@ void require_shrunk_targets_match_single_fits(std::string_view grower, bool init
 {
     Fixture const f("mse_k");
     Shrink const  shrink{.rate = 0.5F, .mode = "constant", .init = init};
-    auto const    wide = fit(config_for("mse_k", grower, shrink), f, 8);
+    auto const    wide = fit(config_for("mse_k", grower, shrink), f.train, 8);
     REQUIRE(wide->prediction_width() == k_targets);
     std::vector<float> const got = predictions(*wide, f);
 
@@ -465,13 +460,8 @@ void require_shrunk_targets_match_single_fits(std::string_view grower, bool init
         {
             column[i] = f.table.block[(i * k_targets) + k];
         }
-        Dataset const narrow = Dataset::bin(f.table.view(), column, f.mappers, {});
-        auto          single = make_booster(config_for("mse", grower, shrink));
-        for (size_t r = 0; r < 8; ++r)
-        {
-            single->update_one_iter(narrow);
-        }
-        single->end_fit();
+        Dataset const      narrow = Dataset::bin(f.table.view(), column, f.mappers, {});
+        auto const         single = fit(config_for("mse", grower, shrink), narrow, 8);
         std::vector<float> want(k_rows);
         single->predict(f.table.view(), want);
         for (size_t i = 0; i < k_rows; ++i)
@@ -506,12 +496,12 @@ TEST_CASE("ModelShrink: a K-target model cut at round k is the fit of k rounds",
     Fixture const f("mse_k");
     Config const  cfg  = config_for("mse_k", "levelwise",
                                     {.rate = 0.5F, .mode = "constant", .init = false});
-    auto const    full = fit(cfg, f, 8);
-    require_close(predictions(*full, f, 3), predictions(*fit(cfg, f, 3), f));
+    auto const    full = fit(cfg, f.train, 8);
+    require_close(predictions(*full, f, 3), predictions(*fit(cfg, f.train, 3), f));
 
     Config plain                           = cfg;
     plain.booster_config.model_shrink_rate = 0.0F;
-    CHECK(predictions(*full, f) != predictions(*fit(plain, f, 8), f));
+    CHECK(predictions(*full, f) != predictions(*fit(plain, f.train, 8), f));
 }
 
 TEST_CASE("ModelShrink: the binned validation walk shrinks as the raw one does",
@@ -550,7 +540,7 @@ TEST_CASE("ModelShrink: a shrunk initial score cannot hold an uncentered target"
     {
         Config const cfg = config_for(
             "mse", "depthwise", {.rate = 0.25F, .mode = "constant", .init = init});
-        return r_squared(predictions(*fit(cfg, f, 40), f), f.labels);
+        return r_squared(predictions(*fit(cfg, f.train, 40), f), f.labels);
     };
     CHECK(r2(false) > 0.5);
     CHECK(r2(true) < -100.0);
@@ -560,7 +550,7 @@ TEST_CASE("ModelShrink: a shrunk initial score cannot hold an uncentered target"
     {
         Config const cfg = config_for(
             "mse", "depthwise", {.rate = 0.25F, .mode = "constant", .init = init});
-        return r_squared(predictions(*fit(cfg, centered, 40), centered),
+        return r_squared(predictions(*fit(cfg, centered.train, 40), centered),
                          centered.labels);
     };
     CHECK(centered_r2(false) > 0.5);
@@ -577,7 +567,7 @@ TEST_CASE("ModelShrink: a monotone constraint holds in a shrunk model",
     Config        cfg =
         config_for("mse", grower, {.rate = 1.0F, .mode = "constant", .init = false});
     cfg.tree_config.monotone_constraints = {1, 0, 0, 0, 0};
-    auto const booster                   = fit(cfg, f, 12);
+    auto const booster                   = fit(cfg, f.train, 12);
 
     constexpr size_t   k_steps = 21;
     std::vector<float> rows(k_steps * k_features);
@@ -604,18 +594,15 @@ TEST_CASE("ModelShrink: SHAP contributions sum to a shrunk model's prediction",
     Fixture const            f("mse", 3.0F);
     Config const             cfg     = config_for("mse", "depthwise",
                                                   {.rate = 0.5F, .mode = "constant", .init = init});
-    auto const               booster = fit(cfg, f, 6);
+    auto const               booster = fit(cfg, f.train, 6);
     std::vector<float> const pred    = predictions(*booster, f);
     std::vector<double>      phi(k_rows * (k_features + 1));
     booster->pred_contribs(f.table.view(), phi, k_features);
     for (size_t i = 0; i < k_rows; ++i)
     {
-        double sum = 0.0;
-        for (size_t c = 0; c <= k_features; ++c)
-        {
-            sum += phi[(i * (k_features + 1)) + c];
-        }
-        REQUIRE(sum == Catch::Approx(pred[i]).epsilon(1e-5).margin(1e-5));
+        auto const row = std::span{phi}.subspan(i * (k_features + 1), k_features + 1);
+        REQUIRE(std::ranges::fold_left(row, 0.0, std::plus{}) ==
+                Catch::Approx(pred[i]).epsilon(1e-5).margin(1e-5));
     }
 }
 
@@ -628,9 +615,7 @@ TEST_CASE("ModelShrink: a fit that forgets fast keeps its stored leaves in range
     cfg.booster_config.learning_rate = 0.9F;
     Tracked tracked                  = fit_tracking(cfg, f, 14);
 
-    auto const &concrete =
-        dynamic_cast<Booster<MSEObjective, DepthwiseGrower<>, AllRowsSampler> const &>(
-            *tracked.booster);
+    auto const &concrete = dynamic_cast<StumpBooster const &>(*tracked.booster);
     CHECK(concrete.model_shrink().kept().back() < 1e-12);
     CHECK(concrete.model_shrink().base() == 1.0 / 4294967296.0);
 
@@ -657,7 +642,7 @@ TEST_CASE("ModelShrink: a cut the stored leaves no longer hold is refused",
 
     require_close(predictions(*tracked.booster, f), tracked.scores);
     require_close(predictions(*tracked.booster, f, 140),
-                  predictions(*fit(cfg, f, 140), f));
+                  predictions(*fit(cfg, f.train, 140), f));
 
     std::vector<float> out(k_rows);
     CHECK_THROWS_AS(tracked.booster->predict_at(f.table.view(), out, 1),
@@ -713,9 +698,9 @@ TEST_CASE("ModelShrink: a saved shrunk model continues as the unbroken fit does"
     Fixture const f("mse", 1.0F);
     Config const  cfg      = config_for("mse", "depthwise",
                                         {.rate = 0.5F, .mode = "constant", .init = init});
-    auto const    unbroken = fit(cfg, f, 8);
+    auto const    unbroken = fit(cfg, f.train, 8);
 
-    auto const first = fit(cfg, f, 4);
+    auto const first = fit(cfg, f.train, 4);
     auto       loaded =
         io::load_booster_bytes(io::save_booster_bytes(*first, f.mappers, cfg), "");
     for (size_t r = 0; r < 4; ++r)
@@ -725,12 +710,7 @@ TEST_CASE("ModelShrink: a saved shrunk model continues as the unbroken fit does"
     loaded.booster->end_fit();
     REQUIRE(loaded.booster->n_iters() == 8);
 
-    std::vector<float> const got  = predictions(*loaded.booster, f);
-    std::vector<float> const want = predictions(*unbroken, f);
-    for (size_t i = 0; i < k_rows; ++i)
-    {
-        REQUIRE(got[i] == Catch::Approx(want[i]).epsilon(1e-4).margin(1e-4));
-    }
+    require_close(predictions(*loaded.booster, f), predictions(*unbroken, f), 1e-4);
 }
 
 TEST_CASE("ModelShrink: a device plan declines a shrunk model cut short",
@@ -739,26 +719,24 @@ TEST_CASE("ModelShrink: a device plan declines a shrunk model cut short",
     Fixture const f("mse");
     Config        cfg    = config_for("mse", "depthwise",
                                       {.rate = 0.5F, .mode = "constant", .init = false});
-    auto const    shrunk = fit(cfg, f, 5);
+    auto const    shrunk = fit(cfg, f.train, 5);
     CHECK(shrunk->device_plan_available(0));
     CHECK(shrunk->device_plan_available(5));
     CHECK(shrunk->device_plan_available(9));
     CHECK_FALSE(shrunk->device_plan_available(4));
 
     cfg.booster_config.model_shrink_rate = 0.0F;
-    CHECK(fit(cfg, f, 5)->device_plan_available(4));
+    CHECK(fit(cfg, f.train, 5)->device_plan_available(4));
 }
 
 TEST_CASE("ModelShrink: a model that never shrank keeps no record",
           "[model_shrink][edge]")
 {
     Fixture const f("mse");
-    Config const  cfg     = config_for("mse", "depthwise",
-                                       {.rate = 0.0F, .mode = "constant", .init = false});
-    auto const    booster = fit(cfg, f, 3);
-    auto const   &concrete =
-        dynamic_cast<Booster<MSEObjective, DepthwiseGrower<>, AllRowsSampler> const &>(
-            *booster);
+    Config const  cfg      = config_for("mse", "depthwise",
+                                        {.rate = 0.0F, .mode = "constant", .init = false});
+    auto const    booster  = fit(cfg, f.train, 3);
+    auto const   &concrete = dynamic_cast<StumpBooster const &>(*booster);
     CHECK(concrete.model_shrink().empty());
     CHECK(concrete.model_shrink().model_scale(2) == 1.0);
 }
@@ -781,7 +759,7 @@ TEST_CASE("ModelShrink: a loaded record must cover the model's rounds",
     Fixture const f("mse");
     Config const  cfg = config_for("mse", "depthwise",
                                    {.rate = 0.5F, .mode = "constant", .init = false});
-    Booster<MSEObjective, DepthwiseGrower<>, AllRowsSampler> booster{cfg};
+    StumpBooster  booster{cfg};
     booster.update_one_iter(f.train);
     booster.update_one_iter(f.train);
     CHECK_THROWS_AS(booster.load_model_shrink({1.0}, 1.0), std::invalid_argument);
@@ -840,7 +818,7 @@ TEST_CASE("ModelShrink: only a shrunk model's file carries the record",
         Config const cfg = config_for(
             "mse", "depthwise", {.rate = rate, .mode = "constant", .init = false});
         return nlohmann::json::from_msgpack(
-            io::save_booster_bytes(*fit(cfg, f, 3), f.mappers, cfg));
+            io::save_booster_bytes(*fit(cfg, f.train, 3), f.mappers, cfg));
     };
 
     auto const plain = saved(0.0F);
@@ -856,21 +834,11 @@ TEST_CASE("ModelShrink: only a shrunk model's file carries the record",
     CHECK(shrunk.at("config").at("booster_config").at("model_shrink_rate") == 0.5F);
     CHECK_FALSE(shrunk.at("config").at("booster_config").contains("model_shrink_init"));
 
-    auto const refusal = [](nlohmann::json const &root)
-    {
-        try
-        {
-            io::load_booster_bytes(nlohmann::json::to_msgpack(root), "");
-        }
-        catch (std::runtime_error const &error)
-        {
-            return std::string{error.what()};
-        }
-        return std::string{};
-    };
+    auto const load = [](nlohmann::json const &root)
+    { return io::load_booster_bytes(nlohmann::json::to_msgpack(root), ""); };
     auto later       = shrunk;
     later["version"] = 9;
-    CHECK(refusal(later) == "model: unsupported format version");
+    CHECK_THROWS_WITH(load(later), "model: unsupported format version");
 
     auto unstamped       = shrunk;
     unstamped["version"] = 7;
@@ -878,7 +846,7 @@ TEST_CASE("ModelShrink: only a shrunk model's file carries the record",
     stripped.erase("model_shrink");
     for (auto const &root : {unstamped, stripped})
     {
-        CHECK(refusal(root) ==
-              "model: format version disagrees with the model_shrink record");
+        CHECK_THROWS_WITH(
+            load(root), "model: format version disagrees with the model_shrink record");
     }
 }

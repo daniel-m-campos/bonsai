@@ -495,10 +495,9 @@ def test_to_catboost_turns_off_the_rate_a_constraint_would_set(native):
 
 
 def test_to_catboost_refuses_a_rate_that_keeps_the_initial_score():
-    with pytest.raises(ValueError, match=r"unless booster\.model_shrink_init=True"):
-        interop.to_catboost({"booster.model_shrink_rate": 0.01})
-    with pytest.raises(ValueError, match=r"unless booster\.model_shrink_init=True"):
-        interop.to_catboost({"booster.model_shrink_rate": 0.01}, strict=False)
+    for strict in (True, False):
+        with pytest.raises(ValueError, match=r"unless booster\.model_shrink_init=True"):
+            interop.to_catboost({"booster.model_shrink_rate": 0.01}, strict=strict)
     assert interop.to_catboost({"booster.model_shrink_rate": 0.0}) == {"model_shrink_rate": 0.0}
 
 

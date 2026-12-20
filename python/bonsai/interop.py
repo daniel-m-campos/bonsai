@@ -1166,7 +1166,7 @@ def _fill_foreign_defaults(lib: _Library, stated: Mapping[str, Any], translated:
     """Translate the reference library's default for each unset key whose
     default differs from bonsai's, where both sides read it."""
     for knob in lib.knobs:
-        if knob.foreign_default is None or any(s in stated for s in knob.spellings):
+        if any(s in stated for s in knob.spellings):
             continue
         if knob.when is not None and not knob.when.holds(stated):
             continue

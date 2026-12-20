@@ -96,8 +96,6 @@ inline void require_model_shrink(BoosterConfig const &config)
 class ModelShrink
 {
   public:
-    ModelShrink() = default;
-
     explicit ModelShrink(BoosterConfig const &config)
         : rate_(config.model_shrink_rate), learning_rate_(config.learning_rate),
           decreasing_(config.model_shrink_mode == "decreasing"),
@@ -123,20 +121,19 @@ class ModelShrink
 
     float factor(size_t round) const
     {
-        if (round == 0 || rate_ <= 0.0F)
+        if (round == 0 || rate_ <= 0.0)
         {
             return 1.0F;
         }
-        double const rate = rate_;
-        double const cut  = decreasing_ ? rate / static_cast<double>(round)
-                                        : rate * static_cast<double>(learning_rate_);
+        double const cut =
+            decreasing_ ? rate_ / static_cast<double>(round) : rate_ * learning_rate_;
         return static_cast<float>(1.0 - cut);
     }
 
     // Rounds a model grew before it kept a record count as unshrunk.
     float open_round(size_t round)
     {
-        if (rate_ <= 0.0F && kept_.empty())
+        if (rate_ <= 0.0 && kept_.empty())
         {
             return 1.0F;
         }
@@ -230,8 +227,8 @@ class ModelShrink
   private:
     static constexpr double k_stored_scale_cap = 0x1p32;
 
-    float               rate_          = 0.0F;
-    float               learning_rate_ = 0.0F;
+    double              rate_          = 0.0;
+    double              learning_rate_ = 0.0;
     bool                decreasing_    = false;
     bool                shrink_init_   = false;
     std::vector<double> kept_;

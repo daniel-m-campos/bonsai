@@ -17,9 +17,9 @@ requires_cuda = pytest.mark.skipif(
 )
 
 
-def _data(n=1600, p=6, offset=0.0, seed=7):
-    rng = np.random.default_rng(seed)
-    x = rng.standard_normal((n, p)).astype(np.float32)
+def _data(n=1600, offset=0.0):
+    rng = np.random.default_rng(7)
+    x = rng.standard_normal((n, 6)).astype(np.float32)
     y = offset + 2.0 * x[:, 0] + np.sin(3.0 * x[:, 1]) + 0.3 * rng.standard_normal(n)
     half = n // 2
     return x[:half], y[:half].astype(np.float32), x[half:], y[half:].astype(np.float32)
