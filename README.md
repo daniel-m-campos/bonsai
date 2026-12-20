@@ -78,7 +78,7 @@ Two divisions, per the [benchmark charter](https://daniel-m-campos.github.io/bon
 
 ### Perf
 
-A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 128 features), fit totals run depthwise 3.8s vs XGBoost 20.9s; leafwise 4.2s vs LightGBM 31.6s; levelwise 5.4s vs CatBoost 18.3s. On CPU at the tall scenario (2M rows x 128 features): depthwise 8.4s vs XGBoost 18.9s; leafwise 9.4s vs LightGBM 20.2s; levelwise 8.2s vs CatBoost 14.1s. The wide and extreme scenarios, memory use on the host and the device, and early stopping are on [the scenario panels](https://daniel-m-campos.github.io/bonsai/results/results/perf/).
+A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 128 features), fit totals run depthwise 3.8s vs XGBoost 20.9s; leafwise 4.2s vs LightGBM 31.6s; levelwise 5.4s vs CatBoost 18.3s. On CPU at the tall scenario (2M rows x 128 features): depthwise 7.3s vs XGBoost 7.7s (tie); leafwise 8.8s vs LightGBM 10.2s (tie); levelwise 7.1s vs CatBoost 8.4s (tie). The wide and extreme scenarios, memory use on the host and the device, and early stopping are on [the scenario panels](https://daniel-m-campos.github.io/bonsai/results/results/perf/).
 
 The panels, and the closed campaigns behind them, are in [the ledger](https://daniel-m-campos.github.io/bonsai/results/results/).
 
