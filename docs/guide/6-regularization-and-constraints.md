@@ -82,17 +82,76 @@ That is [`src/monotone.cpp`](../../src/monotone.cpp), called once per tree betwe
 
 The projection also decides which cut a level makes. A cut can look good unconstrained because it separates a high value on the left from a low one on the right; under a `+1` constraint the projection pools those two leaves back together and the gain is gone, while the level it cost is spent. So the level finder scores a candidate on the table it would leave after projection: it takes the children's Newton steps, pools each chain where the order is violated, and sums the score of the pooled blocks. A block of pooled leaves scores as one leaf holding their summed statistics, so a cut that the constraint leaves alone scores exactly what it scores unconstrained, and a cut the projection would undo scores as if it had not been made. The gain is that score minus the same score for the frontier as it stands. Until a tree cuts a constrained feature only the constrained features are scored this way; after it does, every candidate is, because every candidate's children then sit in a chain. The GPU level finder runs the same arithmetic in its own kernel, so `cuda_levelwise` chooses the cuts `levelwise` does. Releases through 2.12.2 scored every cut unconstrained and ran the projection only at the end, which on California Housing with `+1` on MedInc left the constrained fit at R² 0.792 where it is now 0.825 and CatBoost's is 0.825 ([decision 181](../decisions.md#181-levelwise-scores-a-level-on-its-projected-leaf-table-adopted)).
 
+### A worked example
+
+Take 2,000 rows under squared error with `lambda_l2` at 0, so a leaf's value is the mean residual of its rows and a group of $n$ rows whose residuals average $m$ scores $n m^2$. The residuals average 0, feature `income` carries a `+1` constraint, and two cuts are on offer for the first level:
+
+| cut | left, 1,000 rows | right, 1,000 rows | unconstrained gain | gain after projection |
+|---|---|---|---|---|
+| `income` | mean +1.0 | mean -1.0 | 2,000 | 0 |
+| `age` | mean -0.5 | mean +0.5 | 500 | 500 |
+
+The `income` cut has four times the gain, but its low side sits above its high side, which a `+1` constraint forbids. The projection pools the two leaves to their weighted mean, 0, and a cut whose two sides hold one value is no cut at all. Scored unconstrained, the level takes `income` for 2,000 and delivers nothing. Scored on the projected table, `income` is worth 0 and the level takes `age`:
+
+```python {.run}
+import numpy as np
+import bonsai
+
+# 500 rows in each of the four cells, so either cut splits the rows in half.
+income = np.tile([0.0, 0.0, 1.0, 1.0], 500)
+age = np.tile([0.0, 1.0, 0.0, 1.0], 500)
+X = np.column_stack([income, age]).astype(np.float32)
+y = (1.0 - 2.0 * income + age - 0.5).astype(np.float32)
+
+one_level = dict(n_iters=1, learning_rate=1.0, max_depth=1, grower="levelwise")
+free = bonsai.BonsaiRegressor(**one_level, params={"tree.lambda_l2": 0.0}).fit(X, y)
+held = bonsai.BonsaiRegressor(
+    **one_level, params={"tree.lambda_l2": 0.0, "tree.monotone_constraints": [1, 0]}
+).fit(X, y)
+
+cells = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], dtype=np.float32)
+print("no constraint cuts income:", free.predict(cells).round(2))
+print("+1 on income cuts age:    ", held.predict(cells).round(2))
+```
+
+Once a level has cut a constrained feature, a cut on a free feature is pooled too, because it splits leaves that sit on either side of that level. Say the first level cut `income` into a low side averaging -0.8 and a high side averaging +0.8, 1,000 rows each, and the second level considers `age`:
+
+| leaf | income | age | rows | mean residual | after projection |
+|---|---|---|---|---|---|
+| 1 | low | under 20 | 500 | +0.4 | 0 |
+| 2 | high | under 20 | 500 | -0.4 | 0 |
+| 3 | low | 20 and over | 500 | -2.0 | -2.0 |
+| 4 | high | 20 and over | 500 | +2.0 | +2.0 |
+
+Leaves 1 and 2 differ only in `income` and run the wrong way, so they pool; leaves 3 and 4 are in order and stay. Unconstrained, the four leaves score 80 + 80 + 2,000 + 2,000 = 4,160 against the frontier's 1,280, a gain of 2,880. Projected, they score 4,000, a gain of 2,720. The cut is still worth making, and the 160 it gives up is what leaves 1 and 2 would have lost at the end of the tree anyway.
+
+A pooled block's value is computed as any leaf's is. With `lambda_l2` at 10, a leaf of 10 rows whose residuals sum to 20 holds 20 / (10 + 10) = 1.0, and a leaf of 30 rows whose residuals sum to 0 holds 0. Pooled, the block holds the summed statistics of both leaves, each with its own `lambda_l2`: (20 + 0) / (20 + 40) = 0.33. Weighting the two values by row count alone gives 0.25, the minimizer of an objective with no L2 term in it, which is not the objective the cuts are scored under.
+
 Per-tree is enough for the whole model. Monotone functions are closed under addition and multiplication by a positive number, and a boosted model is `init + lr * sum(trees)` with `lr > 0`, so every tree monotone implies the ensemble monotone. The end-to-end violation is exactly zero, not merely small.
 
 Levelwise monotone constraints have two limits. First, with two or more constrained features the leaves form a partial order rather than a chain, and the projection runs along one linear extension of it: every constraint holds, but the result is not quite the L2-nearest monotone table (a single constrained feature is exact). Second, a level is scored on projected leaves only while the tree holds fewer than six levels that cut a constrained feature, which keeps a candidate's chain at 64 leaves; a deeper constrained tree scores its remaining levels unconstrained, as releases through 2.12.2 scored every level, and the final projection still makes it monotone. Interaction constraints are still rejected on levelwise, because they constrain which features may share a path rather than how leaf values are ordered, and no projection can express that.
 
-CatBoost supports monotone constraints on its `SymmetricTree` grow policy and, per decision 115, not on its non-symmetric ones. bonsai was the other way round until 2.0.0: depthwise and leafwise honoured the constraint and levelwise, which builds symmetric (oblivious) trees, refused it ([decision 115](../decisions.md#115-levelwise-honours-monotone-constraints-by-projecting-its-leaves-adopted)).
+CatBoost supports monotone constraints on its `SymmetricTree` grow policy and, per decision 115, not on its non-symmetric ones. bonsai was the other way round until 2.0.0: depthwise and leafwise honored the constraint and levelwise, which builds symmetric (oblivious) trees, refused it ([decision 115](../decisions.md#115-levelwise-honours-monotone-constraints-by-projecting-its-leaves-adopted)).
 
 ## Model shrinkage
 
 `booster.model_shrink_rate` (default 0, off) makes the model give back a little of what it has learned at the start of every round. From its second round on, a round multiplies the model built so far by a factor just under 1, takes its gradients against the shrunk model, and grows its tree on those. `booster.model_shrink_mode` picks the factor: `constant` (the default) is `1 - model_shrink_rate * learning_rate` every round, and `decreasing` is `1 - model_shrink_rate / round`, which is strong in the first rounds and fades. A constant rate has to keep `model_shrink_rate * learning_rate` under 1 and a decreasing rate has to stay under 1; the fit refuses anything else.
 
-Two things follow from the factor. A tree grown at round `t` of `T` ends up weighing `c^(T-1-t)` in constant mode, so an early tree counts for less than a late one: at rate 0.01 and learning rate 0.08 over 880 rounds the first tree ends at about half the value it was fitted with. And every round re-fits the slice of the model the factor just took away, so the model keeps correcting its early rounds where plain boosting only adds to them. It is the same parameter CatBoost calls `model_shrink_rate`, and CatBoost turns it on (0.01) by itself whenever a monotone constraint is set. bonsai never sets it for you.
+**The update.** Write $F_t$ for the model after round $t$, $b$ for the initial score, $\eta$ for the learning rate, $s$ for the rate and $h_t$ for the tree of round $t$. Plain boosting is $F_t = F_{t-1} + \eta\, h_t$. With the constant factor $c = 1 - s\eta$, a round from the second on is
+
+```math
+\tilde F_{t-1} = b + c\,(F_{t-1} - b), \qquad F_t = \tilde F_{t-1} + \eta\, h_t
+```
+
+with $h_t$ grown on the gradients at $\tilde F_{t-1}$. Unrolled over $T$ rounds,
+
+```math
+F_T = b + \eta \sum_{t=1}^{T} c^{\,T-t}\, h_t
+```
+
+which is why the learning rate cannot stand in for the rate: $\eta$ scales every tree alike, and the factor weighs a tree by its age.
+
+Two things follow from the factor. A tree grown at round `t` of `T`, counting from 1, ends up weighing `c^(T-t)` in constant mode, so an early tree counts for less than a late one: at rate 0.01 and learning rate 0.08 over 880 rounds the first tree ends at about half the value it was fitted with. And every round re-fits the slice of the model the factor just took away, so the model keeps correcting its early rounds where plain boosting only adds to them. It is the same parameter CatBoost calls `model_shrink_rate`, and CatBoost turns it on (0.01) by itself whenever a monotone constraint is set. bonsai never sets it for you.
 
 It pays where early trees commit to something later rounds cannot take back, and a constrained levelwise fit is the measured case. Levelwise, depth 6, learning rate 0.08, 400 rounds, five random splits of California Housing, R²:
 
@@ -104,7 +163,33 @@ It pays where early trees commit to something later rounds cannot take back, and
 
 A constrained fit gains on every split and an unconstrained one does not move, so treat it as a knob to try beside a monotone constraint, not a default.
 
-**The initial score stays put by default.** The trees shrink toward the initial score, `F <- init + c * (F - init)`, so the model's level is never part of what a round gives back. `booster.model_shrink_init=true` scales the initial score with the trees, which is what CatBoost does and what to set when you need to reproduce a CatBoost model. The two agree when the target's mean is near zero. They do not when it is far from zero: on YearPredictionMSD, whose target is a year near 1998, the default reads R² 0.296 and the CatBoost form reads -2.55 on bonsai and on CatBoost alike, because every round has to re-learn the part of the mean the factor took away and never catches up.
+**It is a penalty on the distance from the initial score.** The shrink step is $\tilde F = F - \eta s\,(F - b)$, one gradient step of size $\eta$ on $\tfrac{s}{2}(F - b)^2$, which is why the factor carries the learning rate. Plain boosting under squared error runs toward the training target $y$ at any learning rate. A shrunk fit settles short of it: with a tree that fits its residuals exactly, at $b + (y - b) / (1 + s - s\eta)$, which is the ridge answer $b + (y - b)/(1 + s)$ as the learning rate goes to 0. The learning rate sets how fast a fit moves and the rate sets where it stops. One row followed by hand at rate 0.4 and learning rate 0.5 (a factor of 0.8), from an initial score of 0 toward a target of 10:
+
+| round | model before | after the factor | residual | added | model after |
+|---|---|---|---|---|---|
+| 1 | 0 | no factor in round 1 | 10 | 5 | 5 |
+| 2 | 5 | 4 | 6 | 3 | 7 |
+| 3 | 7 | 5.6 | 4.4 | 2.2 | 7.8 |
+
+The model is heading for 10 / 1.2 = 8.33, and after three rounds the first tree's 5 counts for $5 \times 0.8^2 = 3.2$. The same settling point on a fit, where one binary feature and a depth-1 tree let every round fit its residuals exactly, and the initial score is 5:
+
+```python {.run}
+import numpy as np
+import bonsai
+
+X = np.repeat([0.0, 1.0], 500).astype(np.float32).reshape(-1, 1)
+y = np.where(X[:, 0] > 0.5, 7.0, 3.0).astype(np.float32)
+ends = np.array([[0.0], [1.0]], dtype=np.float32)
+
+for rate in (0.0, 0.4):
+    params = {"tree.lambda_l2": 0.0, "booster.model_shrink_rate": rate}
+    model = bonsai.BonsaiRegressor(n_iters=80, learning_rate=0.5, max_depth=1, params=params)
+    model.fit(X, y)
+    # Rate 0 reaches the targets; rate 0.4 stops at 5 -/+ 2 / 1.2.
+    print(f"rate {rate}: settles at", model.predict(ends).round(3))
+```
+
+**The initial score stays put by default.** The trees shrink toward the initial score, `F <- init + c * (F - init)`, so the model's level is never part of what a round gives back. `booster.model_shrink_init=true` scales the initial score with the trees, `F <- c * F`, which is what CatBoost does and what to set when you need to reproduce a CatBoost model. In the penalty's terms that form pulls the model toward zero where the default pulls it toward the initial score. The two agree when the target's mean is near zero. They do not when it is far from zero: on YearPredictionMSD, whose target is a year near 1998, the default reads R² 0.296 and the CatBoost form reads -2.55 on bonsai and on CatBoost alike, because every round has to re-learn the part of the mean the factor took away and never catches up.
 
 **The saved model is still a plain sum of trees.** When the fit ends the factors are folded into the leaf values once, in double precision, so `init + learning_rate * sum(trees)` is the model and nothing that reads a model file needs to know shrinkage happened. The model also keeps each round's running product, so a model cut at round `k` is exactly the model a `k`-round fit returns: `predict(num_iteration=k)`, `staged_predict`, the round early stopping keeps, and a warm start that continues the fit all read it. One limit comes with storing leaves as floats: a cut whose rounds have faded past 2^64 against the model's last round raises instead of answering. At rate 0.01 and learning rate 0.08 that is 55,000 rounds back; at a factor of one half it is 64.
 
