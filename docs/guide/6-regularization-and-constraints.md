@@ -2,11 +2,12 @@
 
 ## The idea
 
-Boosting fits the training set ever more closely unless you limit it. The parameters on this page limit that fit, in three groups:
+Boosting fits the training set ever more closely unless you limit it. The parameters on this page limit that fit, in four groups:
 
 1. **Shrink the leaves**: L2 (`lambda_l2`) and L1 (`lambda_l1`) penalties on leaf values.
 2. **Limit the splits**: six parameters. `min_data_in_leaf` (default 20) lets a node split only if it holds at least twice that many rows. `min_child_hess` (default 1.0) rejects a split when either child has too little hessian (the second derivative of the loss, which counts rows under squared error). `min_gain_to_split` (default 0.0) rejects splits that reduce the loss by less than that amount. `max_depth` (default 6) and `max_leaves` (default 31, leafwise growth only) cap tree size. `feature_fraction` (default 1.0) trains each tree on a random subset of the features. Each one gives up some training fit for lower variance.
 3. **Constrain the shape**: monotone constraints (predictions must be non-decreasing/-increasing in a feature) and interaction constraints (features may only combine within declared groups). These encode domain knowledge rather than fight variance.
+4. **Shrink the model**: `model_shrink_rate` (default 0) scales the model built so far by a factor just under 1 before every round, so early trees fade and later rounds re-fit what they gave up. It has [its own section](#model-shrinkage) below.
 
 ## The math
 
@@ -86,6 +87,47 @@ Per-tree is enough for the whole model. Monotone functions are closed under addi
 Levelwise monotone constraints have two limits. First, with two or more constrained features the leaves form a partial order rather than a chain, and the projection runs along one linear extension of it: every constraint holds, but the result is not quite the L2-nearest monotone table (a single constrained feature is exact). Second, a level is scored on projected leaves only while the tree holds fewer than six levels that cut a constrained feature, which keeps a candidate's chain at 64 leaves; a deeper constrained tree scores its remaining levels unconstrained, as releases through 2.12.2 scored every level, and the final projection still makes it monotone. Interaction constraints are still rejected on levelwise, because they constrain which features may share a path rather than how leaf values are ordered, and no projection can express that.
 
 CatBoost supports monotone constraints on its `SymmetricTree` grow policy and, per decision 115, not on its non-symmetric ones. bonsai was the other way round until 2.0.0: depthwise and leafwise honoured the constraint and levelwise, which builds symmetric (oblivious) trees, refused it ([decision 115](../decisions.md#115-levelwise-honours-monotone-constraints-by-projecting-its-leaves-adopted)).
+
+## Model shrinkage
+
+`booster.model_shrink_rate` (default 0, off) makes the model give back a little of what it has learned at the start of every round. From its second round on, a round multiplies the model built so far by a factor just under 1, takes its gradients against the shrunk model, and grows its tree on those. `booster.model_shrink_mode` picks the factor: `constant` (the default) is `1 - model_shrink_rate * learning_rate` every round, and `decreasing` is `1 - model_shrink_rate / round`, which is strong in the first rounds and fades. A constant rate has to keep `model_shrink_rate * learning_rate` under 1 and a decreasing rate has to stay under 1; the fit refuses anything else.
+
+Two things follow from the factor. A tree grown at round `t` of `T` ends up weighing `c^(T-1-t)` in constant mode, so an early tree counts for less than a late one: at rate 0.01 and learning rate 0.08 over 880 rounds the first tree ends at about half the value it was fitted with. And every round re-fits the slice of the model the factor just took away, so the model keeps correcting its early rounds where plain boosting only adds to them. It is the same parameter CatBoost calls `model_shrink_rate`, and CatBoost turns it on (0.01) by itself whenever a monotone constraint is set. bonsai never sets it for you.
+
+It pays where early trees commit to something later rounds cannot take back, and a constrained levelwise fit is the measured case. Levelwise, depth 6, learning rate 0.08, 400 rounds, five random splits of California Housing, R²:
+
+| constraint | rate 0 | rate 0.01 | CatBoost, rate 0.01 |
+|---|---|---|---|
+| none | 0.8370 | 0.8370 | 0.8361 |
+| `+1` MedInc | 0.8251 | **0.8347** | 0.8343 |
+| `+1` MedInc, `+1` AveRooms, `-1` AveOccup | 0.8198 | **0.8322** | 0.8319 |
+
+A constrained fit gains on every split and an unconstrained one does not move, so treat it as a knob to try beside a monotone constraint, not a default.
+
+**The initial score stays put by default.** The trees shrink toward the initial score, `F <- init + c * (F - init)`, so the model's level is never part of what a round gives back. `booster.model_shrink_init=true` scales the initial score with the trees, which is what CatBoost does and what to set when you need to reproduce a CatBoost model. The two agree when the target's mean is near zero. They do not when it is far from zero: on YearPredictionMSD, whose target is a year near 1998, the default reads R² 0.296 and the CatBoost form reads -2.55 on bonsai and on CatBoost alike, because every round has to re-learn the part of the mean the factor took away and never catches up.
+
+**The saved model is still a plain sum of trees.** When the fit ends the factors are folded into the leaf values once, in double precision, so `init + learning_rate * sum(trees)` is the model and nothing that reads a model file needs to know shrinkage happened. The model also keeps each round's running product, so a model cut at round `k` is exactly the model a `k`-round fit returns: `predict(num_iteration=k)`, `staged_predict`, the round early stopping keeps, and a warm start that continues the fit all read it.
+
+```python {.run}
+import numpy as np
+import bonsai
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(4000, 8)).astype(np.float32)
+y = (np.sin(2.0 * X[:, 0]) + X[:, 1] + rng.normal(0, 0.3, 4000)).astype(np.float32)
+
+shrink = {"booster.model_shrink_rate": 0.5}
+full = bonsai.BonsaiRegressor(n_iters=100, learning_rate=0.1, params=shrink).fit(X, y)
+short = bonsai.BonsaiRegressor(n_iters=40, learning_rate=0.1, params=shrink).fit(X, y)
+
+# A 100-round model cut at round 40 is the 40-round fit.
+print(
+    "cut == short fit:",
+    bool(np.allclose(full.predict(X, num_iteration=40), short.predict(X), atol=1e-4)),
+)
+```
+
+Shrinkage lives in the booster, so it works with every grower and objective, on the host and on a CUDA grower, where it is one pass over the scores the device already holds. It cannot be combined with DART, which rescales earlier trees by its own rule. On a device-resident `Dataset`, predicting a shrunk model cut short of its full length takes the host walk; the whole model predicts on the device as any other ([decision 182](../decisions.md#182-model-shrinkage-in-the-booster-trees-shrink-toward-the-initial-score-adopted)).
 
 ## Gotchas & war stories
 
