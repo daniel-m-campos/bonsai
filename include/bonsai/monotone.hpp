@@ -42,7 +42,7 @@ inline bool scores_chains(std::span<int const> level_directions)
 }
 
 // Projects an oblivious tree's finished leaf values onto the nearest table
-// that honours every monotone constraint. There is no split veto: the level
+// that honors every monotone constraint. There is no split veto: the level
 // finder scores each cut on this same projection
 // (HistogramLevelSplitFinder), and this makes the finished table monotone.
 //
@@ -61,7 +61,7 @@ inline bool scores_chains(std::span<int const> level_directions)
 // projects again once renewal has finished. `weights` must be parallel to
 // `leaf_table`; pass each leaf's hessian sum plus lambda_l2 during growth,
 // since isotonic regression on the Newton step under those weights is the
-// constrained minimiser of the regularised second-order objective, and the
+// constrained minimizer of the regularized second-order objective, and the
 // row counts after renewal, where the leaf values are no longer Newton steps.
 //
 // What it is not. With two or more constrained levels the leaves form a
