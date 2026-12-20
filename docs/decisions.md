@@ -3118,6 +3118,8 @@ On California Housing the five splits read 0.0287 to 0.0360 over 2.12.2 each, an
 
 ## 182. Model shrinkage in the booster: trees shrink toward the initial score (adopted)
 
+*Status 2026-12-20: measured on depthwise and leafwise as well. Under a constraint, rate 0.01 adds 0.021 to 0.032 R² on California Housing with each arm read at its best round of 1,000, more than it adds on levelwise, and a quarter of the learning rate recovers 0.002 of it (decision 184).*
+
 **Decision.** `booster.model_shrink_rate` (default 0) multiplies the model built so far by a factor under 1 at the start of every round after the first, before gradients: `1 - rate * learning_rate` under `booster.model_shrink_mode` `constant`, `1 - rate / round` under `decreasing`. By default the trees shrink toward the initial score, `F <- init + c * (F - init)`; `booster.model_shrink_init` scales the initial score too, which is CatBoost's form. The step lives in the booster: one pass over the training scores (the device's own while the objective is resident, by one new kernel) and one over the validation scores, on every grower and objective, on raw scores under a non-identity link, on every output of a multi-output model. A rate of 0 runs the code it ran.
 
 The model keeps a record, `ModelShrink`: the running product of the factors, one double per round, and a base. A tree is stored once, divided by the product its round had kept, in double, and the model of the first n rounds is one scale for n times the stored sum of those rounds. So a model cut at any round is the model a fit of that many rounds returns, and no leaf is multiplied round after round in float. When the fit ends the base moves so the scale at full length is exactly 1, and the stored leaves are rescaled once to match: a saved model is `init + learning_rate * sum(trees)`, and a reader that knows nothing of shrinkage scores it correctly. The record is saved under the root key `model_shrink`. Only a file that carries it is stamped format version 8, so a reader from 2.12.2 or earlier refuses a shrunk model, where reading it without the record would return a wrong model for any cut; a model that never shrank is written as version 7, byte for byte as before.
@@ -3188,3 +3190,86 @@ Min over four processes an arm on the Jetson and six on the M2, each process the
 **Reopener.** A same-pod reading on an x86 host that puts an unconstrained levelwise fit over 2.12.2's. A cpu-tall draw on this part, at more reps, that resolves a pairing either way.
 
 Standings: cpu-tall
+
+## 184. The node growers do not score a constrained split at its clamped child values (declined by measurement)
+
+**Decision.** Depthwise and leafwise keep the monotone scheme they have. A candidate on a constrained feature is refused when its two bounded child values are out of order, a split that survives is scored on its unbounded children, and the bounds pass down at the midpoint of the two child values. XGBoost and LightGBM score every split at the child values its bounds will leave, once a model has a constraint. That is the node growers' counterpart of decision 181's projected level score, and it is not built: on the six constrained cells below, no bonsai fit trails the library that has it by more than the same pairing does with no constraint. LightGBM's `intermediate` and `advanced` bound methods are not built either. What a constrained depthwise or leafwise fit gains from is decision 182's `model_shrink_rate`, which reaches every grower already and is measured on these two here for the first time: 0.021 to 0.032 R² on California Housing, each arm read at its best round.
+
+**Why.** Decision 181 found levelwise choosing cuts by a score its projection then took back, and the question was whether the node growers carry the same fault. They carry a milder form. After a split on a constrained feature each child inherits a bound, and a later split inside that subtree is scored as if the bound were not there: the finder clamps the two child values only to test their order, then records `children_score - node_score`. A gain is overstated by whatever the clamp will remove. Read from source, XGBoost's `TreeEvaluator::CalcSplitGain` and LightGBM's `GetSplitGains` both compute the gain from the clamped outputs, for every feature. Neither has a switch for it, so no reference toggle prices it alone, and the test was the pairing: constrained bonsai against the library, beside the same pairing with no constraint.
+
+**The readings, set before the first run.** Three, written into the study script. The clamped score earns a prototype only if constrained depthwise trails XGBoost, or constrained leafwise trails LightGBM `basic`, by more than twice the mean absolute per-split difference of the same pairing unconstrained, with one sign on 80% of splits, on at least two datasets. A LightGBM bound method is a candidate only if it beats `basic` on 80% of splits of at least two datasets. Shrinkage is worth recommending on a node grower only if rate 0.01 beats rate 0 under a constraint on 80% of splits of at least two datasets.
+
+**Measured: against the references.** One recipe per pairing, every bonsai knob taken from `bonsai.interop`: depthwise against XGBoost 3.3.0 `hist` at depth 6, leafwise against LightGBM 4.6.0 at 31 leaves and `min_data_in_leaf` 20, learning rate 0.08, `lambda_l2` 3, no sampling. California Housing runs at 255 bins over five random 75/25 splits, where "three" is `+1` MedInc, `+1` AveRooms, `-1` AveOccup. The airline 100k train and test files are pooled and halved five ways. YearPredictionMSD takes 200,000 training rows drawn per seed against its test file, three seeds. The synthetics are 400,000 x 40 at 65 bins, three seeds: decision 181's second, and one whose truth falls against the constraint (a dip of 0.6 in the constrained feature, noise 1), built so the bounds bind. Each arm is fitted for 1,000 rounds, scored on the test rows every 100, and read at the best round of its mean curve. A difference is bonsai minus the library, signed so that positive is better, with the splits bonsai wins in parentheses. R², and logloss on the airline rows:
+
+| data, constraint | XGBoost | bonsai depthwise | depthwise minus XGBoost | LightGBM `basic` | bonsai leafwise | leafwise minus LightGBM |
+|---|---|---|---|---|---|---|
+| California Housing, none | 0.8457 at 1000 | 0.8461 at 1000 | +0.0004 (3/5) | 0.8485 at 1000 | 0.8473 at 1000 | -0.0012 (1/5) |
+| California Housing, `+1` MedInc | 0.8272 at 400 | 0.8292 at 500 | +0.0021 (4/5) | 0.8297 at 400 | 0.8319 at 600 | +0.0022 (4/5) |
+| California Housing, three | 0.8200 at 300 | 0.8210 at 400 | +0.0010 (3/5) | 0.8236 at 500 | 0.8241 at 300 | +0.0005 (3/5) |
+| airline, none | 0.4340 at 600 | 0.4344 at 800 | -0.0004 (0/5) | 0.4336 at 1000 | 0.4334 at 1000 | +0.0002 (3/5) |
+| airline, `+1` departure time | 0.4453 at 300 | 0.4453 at 400 | -0.0001 (1/5) | 0.4456 at 400 | 0.4452 at 400 | +0.0004 (4/5) |
+| YearPredictionMSD, none | 0.3135 at 800 | 0.3129 at 1000 | -0.0006 (2/3) | 0.3120 at 1000 | 0.3107 at 1000 | -0.0013 (0/3) |
+| YearPredictionMSD, `+1` first feature | 0.3133 at 800 | 0.3109 at 1000 | -0.0023 (0/3) | 0.3083 at 1000 | 0.3090 at 1000 | +0.0008 (3/3) |
+| synthetic with an interaction, none | 0.01792 at 100 | 0.01809 at 100 | +0.0002 (2/3) | 0.01788 at 100 | 0.01788 at 100 | +0.0000 (2/3) |
+| synthetic with an interaction, `+1` | 0.01809 at 100 | 0.01815 at 100 | +0.0001 (2/3) | 0.01819 at 100 | 0.01823 at 100 | +0.0000 (1/3) |
+| synthetic, truth dips, none | 0.2221 at 300 | 0.2231 at 600 | +0.0010 (3/3) | 0.2225 at 600 | 0.2214 at 700 | -0.0011 (0/3) |
+| synthetic, truth dips, `+1` | 0.2183 at 300 | 0.2184 at 500 | +0.0001 (2/3) | 0.2168 at 800 | 0.2175 at 800 | +0.0007 (3/3) |
+
+No constrained cell meets the first reading. Depthwise trails XGBoost on one, YearPredictionMSD, by 0.0006 to 0.0040 over its three seeds, where the unconstrained pairing reads from 0.0035 under to 0.0011 over. Leafwise leads LightGBM on every constrained row. At the fixed 400 and 300 rounds of decision 181's recipe, with decision 181's first synthetic added, the seven constrained cells read the same way: the widest deficit is 0.0028 on YearPredictionMSD beside 0.0029 unconstrained.
+
+**Measured: LightGBM's bound methods.** LightGBM's own toggle on the same recipe, at the fixed rounds (400 on California Housing, 300 elsewhere), a difference again signed so that positive is better:
+
+| data, constraint | `basic` | `intermediate` | `advanced` | intermediate minus basic | advanced minus basic |
+|---|---|---|---|---|---|
+| California Housing, `+1` MedInc | 0.8297 | 0.8295 | 0.8290 | -0.0002 (3/5) | -0.0007 (3/5) |
+| California Housing, three | 0.8236 | 0.8271 | 0.8246 | +0.0035 (5/5) | +0.0010 (3/5) |
+| airline, `+1` departure time | 0.4458 | 0.4456 | 0.4456 | +0.0002 (3/5) | +0.0002 (4/5) |
+| YearPredictionMSD, `+1` first feature | 0.3037 | 0.3034 | 0.3035 | -0.0003 (1/3) | -0.0002 (1/3) |
+| synthetic, truth monotone, `+1` | 0.01356 | 0.01389 | 0.01351 | +0.0003 (2/3) | -0.0000 (1/3) |
+| synthetic with an interaction, `+1` | 0.01755 | 0.01732 | 0.01755 | -0.0002 (0/3) | -0.0000 (2/3) |
+| synthetic, truth dips, `+1` | 0.2111 | 0.2134 | 0.2150 | +0.0023 (3/3) | +0.0038 (3/3) |
+
+The midpoint bound that bonsai and XGBoost use is LightGBM's `basic`. `intermediate` meets the second reading on two cells, by 0.0035 and 0.0023, and stays within 0.0003 of `basic` on the other five; `advanced` meets it on one. That is what tighter bounds are worth on this suite: about a ninth of what shrinkage adds on the same California Housing row.
+
+**Measured: shrinkage.** The same fits at `model_shrink_rate` 0 and 0.01, levelwise beside them on the depthwise knobs, each arm at its best round of 1,000, the gain signed so that positive is better with the splits that gain in parentheses:
+
+| data, constraint | depthwise: rate 0 / 0.01 | gain | leafwise: rate 0 / 0.01 | gain | levelwise: rate 0 / 0.01 | gain |
+|---|---|---|---|---|---|---|
+| California Housing, none | 0.8461 at 1000 / 0.8486 at 1000 | +0.0025 (5/5) | 0.8473 at 1000 / 0.8550 at 1000 | +0.0078 (5/5) | 0.8497 at 1000 / 0.8468 at 1000 | -0.0029 (0/5) |
+| California Housing, `+1` MedInc | 0.8292 at 500 / 0.8502 at 1000 | +0.0210 (5/5) | 0.8319 at 600 / 0.8557 at 1000 | +0.0238 (5/5) | 0.8301 at 1000 / 0.8469 at 1000 | +0.0169 (5/5) |
+| California Housing, three | 0.8210 at 400 / 0.8533 at 1000 | +0.0323 (5/5) | 0.8241 at 300 / 0.8552 at 1000 | +0.0311 (5/5) | 0.8227 at 1000 / 0.8459 at 1000 | +0.0232 (5/5) |
+| airline, none | 0.4344 at 800 / 0.4339 at 1000 | +0.0005 (5/5) | 0.4334 at 1000 / 0.4329 at 1000 | +0.0005 (4/5) | 0.4359 at 1000 / 0.4378 at 1000 | -0.0019 (0/5) |
+| airline, `+1` departure time | 0.4453 at 400 / 0.4439 at 900 | +0.0015 (5/5) | 0.4452 at 400 / 0.4433 at 1000 | +0.0019 (5/5) | 0.4457 at 1000 / 0.4450 at 1000 | +0.0008 (5/5) |
+| YearPredictionMSD, none | 0.3129 at 1000 / 0.3213 at 1000 | +0.0084 (3/3) | 0.3107 at 1000 / 0.3182 at 1000 | +0.0075 (3/3) | 0.3151 at 1000 / 0.3151 at 1000 | -0.0000 (1/3) |
+| YearPredictionMSD, `+1` first feature | 0.3109 at 1000 / 0.3189 at 1000 | +0.0079 (3/3) | 0.3090 at 1000 / 0.3161 at 1000 | +0.0071 (3/3) | 0.3133 at 1000 / 0.3142 at 1000 | +0.0008 (2/3) |
+| synthetic with an interaction, none | 0.01809 at 100 / 0.01828 at 100 | +0.0002 (2/3) | 0.01788 at 100 / 0.01780 at 100 | -0.0001 (1/3) | 0.02006 at 200 / 0.01998 at 200 | -0.0001 (1/3) |
+| synthetic with an interaction, `+1` | 0.01815 at 100 / 0.01832 at 100 | +0.0002 (2/3) | 0.01823 at 100 / 0.01815 at 100 | -0.0001 (2/3) | 0.02018 at 200 / 0.02007 at 200 | -0.0001 (2/3) |
+| synthetic, truth dips, none | 0.2231 at 600 / 0.2163 at 900 | -0.0068 (0/3) | 0.2214 at 700 / 0.2150 at 1000 | -0.0064 (0/3) | 0.2286 at 400 / 0.2256 at 800 | -0.0030 (0/3) |
+| synthetic, truth dips, `+1` | 0.2184 at 500 / 0.2174 at 1000 | -0.0010 (2/3) | 0.2175 at 800 / 0.2156 at 1000 | -0.0020 (1/3) | 0.2243 at 400 / 0.2225 at 1000 | -0.0018 (0/3) |
+
+The third reading is met on three datasets. Under a constraint, rate 0.01 gains on every split of California Housing, the airline fit and YearPredictionMSD on both node growers, and by more than levelwise gains on each. On California Housing the shrunk constrained fit reads above the unconstrained fit at its own best round, depthwise 0.8502 and 0.8533 against 0.8461, so the constraint stops costing accuracy there. With no constraint the two node growers still gain on those three datasets, where levelwise loses on two and holds on the third. The synthetics are the other side. With little signal the best round is the first or second one scored and nothing moves. On the target that dips, every unconstrained arm loses on every seed, by 0.0030 to 0.0068 in the mean, and the constrained arms read mixed.
+
+The gain needs rounds. A plain constrained depthwise or leafwise fit on California Housing peaks between rounds 300 and 600 and falls from there, and the shrunk fit is still rising at round 1,000. At the fixed 400 rounds the depthwise gain reads 0.0136 and 0.0209 on the two constrained rows, about two thirds of the table's, and at 300 rounds the constrained airline fit reads 0.0003 or less on either node grower. Rate 0.03 gives most of it back: depthwise 0.8326 and 0.8316 on the two California Housing rows, and 0.4459 on the constrained airline row, behind rate 0.
+
+A smaller learning rate does not stand in for the rate. The best round of each arm, scored every eighth of its rounds, three California Housing splits and one YearPredictionMSD seed:
+
+| data, grower, constraint | learning rate 0.08, 2,000 rounds | learning rate 0.02, 8,000 rounds | 0.08 at rate 0.01 | 0.02 at rate 0.01 |
+|---|---|---|---|---|
+| California Housing, depthwise, none | 0.8467 | 0.8481 | 0.8486 | 0.8478 |
+| California Housing, depthwise, `+1` MedInc | 0.8306 | 0.8315 | 0.8527 | 0.8521 |
+| California Housing, depthwise, three | 0.8212 | 0.8232 | 0.8568 | 0.8556 |
+| California Housing, leafwise, none | 0.8475 | 0.8494 | 0.8558 | 0.8551 |
+| California Housing, leafwise, `+1` MedInc | 0.8321 | 0.8339 | 0.8582 | 0.8581 |
+| California Housing, leafwise, three | 0.8257 | 0.8273 | 0.8578 | 0.8575 |
+| YearPredictionMSD, depthwise, none | 0.3108 | 0.3166 | 0.3244 | 0.3243 |
+| YearPredictionMSD, depthwise, `+1` first feature | 0.3084 | 0.3149 | 0.3228 | 0.3225 |
+
+A quarter of the learning rate recovers 0.001 to 0.002 of the constrained gain on California Housing and 0.0065 of 0.0144 on YearPredictionMSD. The shrunk fit reads within 0.0012 at either learning rate, which is what decision 182's update predicts: the rate sets where a fit settles and the learning rate sets how fast it gets there.
+
+The constraint holds under shrinkage on every grower. The three-constraint California Housing models at rate 0.01 and 1,000 rounds, depthwise, leafwise and levelwise, swept over 60 quantiles of each constrained feature on 300 held-out rows, take no step against a constraint.
+
+**Rejected.** Building the clamped score to isolate it: the reading that would have justified a prototype was set first and was not met, and the node finder has a scalar form, a lane form and an AVX-512 form to change for a result the pairing already reads as null. LightGBM's `intermediate` method on leafwise: it met its reading on two cells of seven, by a ninth of what an existing knob adds, and it is not a change to a bound alone: it bounds a child by its sibling's value in place of the midpoint, then walks the tree after every split for the other leaves that split now constrains, and each of those has its best split found again. A default rate under a constraint: decision 182's reopener asked for a suite where a default would have been right more often than wrong, and at 1,000 rounds this one reads a gain on four constrained cells of six on the node growers, nothing on one and mixed on one. At 300 rounds a constrained levelwise fit loses on three of seven (airline, YearPredictionMSD and the dip), so whether the default is right depends on the round count. The rate stays opt-in and the guide says when to try it.
+
+**Not covered.** The clamped score was not isolated: the two libraries differ from bonsai in more than this, and the unconstrained pairing is the only control. No production data was read. The rate-0 arms are one recipe with one control, on the learning rate; row sampling, feature sampling and a floor on leaf size were not tuned against the rate. Every arm is read at its best round on the test rows, which flatters each arm alike and is not a way to choose a round. No weighted fit, no CUDA grower (the shrink pass is the booster's on both), and no rate between 0 and 0.01.
+
+**Reopener.** A constrained depthwise or leafwise fit trailing its reference on a matched recipe by the first reading, on two datasets. A workload where LightGBM `intermediate` beats `basic` by more than shrinkage adds. For a default rate: a production fit reading the gain at its own round count on more than one grower.
