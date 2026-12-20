@@ -404,18 +404,12 @@ template <typename EngineT> class DeviceSeam
 
     void shrink(float factor, float anchor)
     {
-        if (resident_)
-        {
-            engine_resident_shrink(engine_, factor, anchor);
-        }
+        engine_resident_shrink(engine_, factor, anchor);
     }
 
     void eval_shrink(float factor, float anchor)
     {
-        if (eval_)
-        {
-            engine_eval_shrink(engine_, factor, anchor);
-        }
+        engine_eval_shrink(engine_, factor, anchor);
     }
 
     bool armed() const

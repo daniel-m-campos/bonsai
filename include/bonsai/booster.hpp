@@ -161,10 +161,7 @@ class IBooster
 
     // False when a walk cut at n_rounds (0 = all) must take the host: a
     // shrunk model cut short rescales its rounds, and a plan holds one scale.
-    virtual bool device_plan_available(size_t /*n_rounds*/) const
-    {
-        return true;
-    }
+    virtual bool device_plan_available(size_t n_rounds) const = 0;
 
     // Rows per prediction: 1 for width-1 objectives, n_classes for softmax.
     // On the base interface because both clients size buffers from it.
@@ -400,6 +397,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     {
         return shrink_;
     }
+
     void load_model_shrink(std::vector<double> kept, double base)
     {
         bool const sound =
@@ -471,6 +469,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         return static_cast<float>(static_cast<double>(config_.learning_rate) *
                                   shrink_.model_scale(n_rounds));
     }
+
     float base_score(size_t k, size_t n_rounds) const
     {
         double const scale =
@@ -478,10 +477,10 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         return static_cast<float>(static_cast<double>(init_score_at(k)) * scale);
     }
 
-    void raw_to_scores(floats_out scores, size_t k, size_t n_rounds) const
+    void raw_to_scores(floats_out scores, size_t n_rounds) const
     {
         float const lr   = round_rate(n_rounds);
-        float const init = base_score(k, n_rounds);
+        float const init = base_score(0, n_rounds);
         for (float &score : scores)
         {
             score = init + (score * lr);
@@ -529,6 +528,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         }
         trees_.mutate().push_back(std::move(tree));
     }
+
     std::vector<float> const &init_scores_per_output() const
     {
         return init_scores_;
@@ -1358,7 +1358,7 @@ class Booster final : public Ensemble<Gr, Sa>
                 walk_.get(epoch, [&] { return walk_type{std::span{trees}}; });
             walk->accumulate(X, k, scores);
         }
-        raw_to_scores(scores, 0, k);
+        raw_to_scores(scores, k);
     }
 
     void predict_staged(features_view X, floats_out out) const override
@@ -1379,7 +1379,7 @@ class Booster final : public Ensemble<Gr, Sa>
         {
             detail::accumulate_view_contribution(trees[t], bins, scores);
         }
-        raw_to_scores(scores, 0, k);
+        raw_to_scores(scores, k);
     }
 
     DevicePlanInput device_plan_input([[maybe_unused]] size_t output) const override
