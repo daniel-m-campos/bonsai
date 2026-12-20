@@ -163,8 +163,13 @@ def test_a_cut_the_stored_leaves_no_longer_hold_is_refused():
 
 def test_a_fit_that_fades_past_the_record_is_refused_before_it_starts():
     xt, yt, _, _ = _data(n=200)
+    halving = {"booster.model_shrink_rate": 2.5}
     with pytest.raises((ValueError, RuntimeError), match="fade below"):
-        _regressor({"booster.model_shrink_rate": 2.5}, n_iters=1200).fit(xt, yt)
+        _regressor(halving, n_iters=1200).fit(xt, yt)
+    with pytest.raises((ValueError, RuntimeError), match="early_stopping_rounds"):
+        _regressor(halving, n_iters=400, early_stopping_rounds=150).fit(xt, yt, eval_set=(xt, yt))
+    kept = _regressor(halving, n_iters=400, early_stopping_rounds=20).fit(xt, yt, eval_set=(xt, yt))
+    assert np.all(np.isfinite(kept.predict(xt)))
 
 
 @pytest.mark.parametrize(

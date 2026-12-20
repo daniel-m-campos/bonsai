@@ -685,6 +685,14 @@ TEST_CASE("ModelShrink: a fit that fades past the record's range is refused",
         cfg.booster_config.n_iters = 961;
         CHECK_NOTHROW(make_booster(cfg));
     }
+    SECTION("at construction, from a patience the kept round cannot outlast")
+    {
+        cfg.booster_config.early_stopping_rounds = 64;
+        CHECK_THROWS_WITH(make_booster(cfg),
+                          Catch::Matchers::ContainsSubstring("early_stopping_rounds"));
+        cfg.booster_config.early_stopping_rounds = 63;
+        CHECK_NOTHROW(make_booster(cfg));
+    }
     SECTION("at the round that crosses it, when rounds outrun n_iters")
     {
         ModelShrink shrink{cfg.booster_config};
