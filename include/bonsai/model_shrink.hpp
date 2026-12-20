@@ -15,7 +15,8 @@
 namespace bonsai
 {
 
-inline constexpr double k_model_shrink_floor = 0x1p-960;
+inline constexpr double k_model_shrink_floor   = 0x1p-960;
+inline constexpr double k_model_shrink_cut_cap = 0x1p64;
 
 [[noreturn]] inline void refuse_model_shrink_fade()
 {
@@ -24,8 +25,28 @@ inline constexpr double k_model_shrink_floor = 0x1p-960;
                       "learning_rate or n_iters");
 }
 
+inline void require_model_shrink_bounds(BoosterConfig const &config)
+{
+    double const fade =
+        -std::log2(1.0 - (static_cast<double>(config.model_shrink_rate) *
+                          static_cast<double>(config.learning_rate)));
+    if ((static_cast<double>(config.n_iters) - 1.0) * fade >
+        -std::log2(k_model_shrink_floor))
+    {
+        refuse_model_shrink_fade();
+    }
+    if (config.early_stopping_rounds > 0 &&
+        (static_cast<double>(config.early_stopping_rounds) + 1.0) * fade >
+            std::log2(k_model_shrink_cut_cap))
+    {
+        throw ConfigError("config: [booster].early_stopping_rounds: the round it keeps "
+                          "would fade past 2^64 under this model_shrink_rate before "
+                          "the fit stops; lower either");
+    }
+}
+
 // Refuses a shrinkage setting no fit can honor: an unknown mode, a factor not
-// positive, a fade under the floor, or DART, which rescales earlier trees.
+// positive, a fade out of range, or DART, which rescales earlier trees.
 inline void require_model_shrink(BoosterConfig const &config)
 {
     bool const decreasing = config.model_shrink_mode == "decreasing";
@@ -50,12 +71,9 @@ inline void require_model_shrink(BoosterConfig const &config)
         throw ConfigError("config: [booster].model_shrink_rate: times learning_rate "
                           "must be under 1 in constant mode");
     }
-    double const factor = 1.0 - (static_cast<double>(config.model_shrink_rate) *
-                                 static_cast<double>(config.learning_rate));
-    if (!decreasing && (static_cast<double>(config.n_iters) - 1.0) * std::log2(factor) <
-                           std::log2(k_model_shrink_floor))
+    if (!decreasing)
     {
-        refuse_model_shrink_fade();
+        require_model_shrink_bounds(config);
     }
     if (config.dart_drop_rate > 0.0F)
     {
@@ -150,7 +168,7 @@ class ModelShrink
         }
         assert(n_rounds <= kept_.size());
         double const scale = (n_rounds == 0 ? 1.0 : kept_[n_rounds - 1]) / base_;
-        if (scale > k_cut_scale_cap)
+        if (scale > k_model_shrink_cut_cap)
         {
             throw std::invalid_argument(std::format(
                 "model shrinkage: a cut at round {} reads rounds that have faded past "
@@ -211,7 +229,6 @@ class ModelShrink
 
   private:
     static constexpr double k_stored_scale_cap = 0x1p32;
-    static constexpr double k_cut_scale_cap    = 0x1p64;
 
     float               rate_          = 0.0F;
     float               learning_rate_ = 0.0F;
