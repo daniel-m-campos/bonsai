@@ -63,6 +63,11 @@ inline ScopedEnv host_objective(bool forced)
     return {"BONSAI_HOST_OBJECTIVE", forced};
 }
 
+inline ScopedEnv host_sample(bool forced)
+{
+    return {"BONSAI_HOST_SAMPLE", forced};
+}
+
 // The two width-1 boosters the device suites measure: a dense grower, and the
 // levelwise one that reaches the same kernels through its plan input's dense
 // equivalents.

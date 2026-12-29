@@ -549,6 +549,24 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         return {{row_indices_.data(), n_selected}, selection_shape(train, n_selected)};
     }
 
+    // The selection of a round the device runs whole: the sampler's RowDraw
+    // when the fit visits every plane row (a position is then the row), else
+    // what select_rows returns, which names the same rows. BONSAI_HOST_SAMPLE
+    // forces the latter for a same-process A/B.
+    RowSelection select_resident_rows(Dataset const &train)
+    {
+        if constexpr (RowDrawSampler<sampler_type>)
+        {
+            if (auto const draw = sampler_.draw(n_iters());
+                draw && train.row_view().is_identity() &&
+                std::getenv("BONSAI_HOST_SAMPLE") == nullptr)
+            {
+                return RowSelection::of(*draw);
+            }
+        }
+        return select_rows(train);
+    }
+
   private:
     float shrink_anchor(size_t k) const
     {
@@ -1270,7 +1288,7 @@ class Booster final : public Ensemble<Gr, Sa>
     {
         auto                    &prof = detail::FitProfiler::instance();
         detail::FitProfiler::Lap lap;
-        RowSelection const       rows = select_rows(train);
+        RowSelection const       rows = this->select_resident_rows(train);
         lap(prof.sample_s);
         auto res = grower().grow(train, floats_view{}, floats_view{}, rows);
         lap(prof.grow_s);

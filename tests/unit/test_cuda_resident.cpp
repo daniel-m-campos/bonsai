@@ -22,6 +22,8 @@
 #include "bonsai/multi_output_booster.hpp"
 #include "bonsai/objective.hpp"
 #include "bonsai/registry/names.hpp"
+#include "bonsai/row_draw.hpp"
+#include "bonsai/row_view.hpp"
 #include "bonsai/sampler.hpp"
 #include "bonsai/types.hpp"
 #include "test_grower_helpers.hpp"
@@ -1298,6 +1300,101 @@ TEST_CASE("CudaGrowers: three fits of one dataset serialize to identical bytes",
     {
         require_reproducible<CudaLeafwiseGrower>(leaf_cfg(), data);
     }
+}
+
+// INVARIANT: device-row-draw-keeps-the-host-rows
+// A drawn selection carries no row ids, so a tree grown from one can only
+// have read rows the device staged itself. The scores that tree leaves on
+// every row must equal, bit for bit, those of a grower handed the host list
+// of the same draw: the draw kernels keep the positions RowDraw::keeps keeps,
+// in order, through whole chunks, a partial last chunk, a fraction that
+// empties most warps and one that fills them.
+TEMPLATE_TEST_CASE("CudaGrowers: a device row draw keeps the host draw's rows",
+                   "[cuda][resident][invariant]", CudaDepthwiseGrower,
+                   CudaObliviousGrower, CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a device row draw needs a usable CUDA device");
+    auto const   data = make_regression(5000, 6, 131);
+    Config const cfg =
+        std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
+    float const           fraction = GENERATE(0.7F, 0.03F, 0.999F);
+    RowDraw const         draw     = RowDraw::of(42, 3, fraction);
+    std::vector<row_id_t> host_rows;
+    for (row_id_t row = 0; row < data.n_rows; ++row)
+    {
+        if (draw.has(row))
+        {
+            host_rows.push_back(row);
+        }
+    }
+    auto const scores_after_one_tree = [&](RowSelection const &selection)
+    {
+        TestType           grower{cfg.tree_config};
+        std::vector<float> scores(data.n_rows, 0.0F);
+        REQUIRE(grower.resident_begin(data.built.ds, DeviceMse{},
+                                      std::span<float const>{scores}, 0.1F));
+        grower.grow(data.built.ds, floats_view{}, floats_view{}, selection);
+        grower.resident_end(scores);
+        return scores;
+    };
+    auto const drawn = scores_after_one_tree(RowSelection::of(draw));
+    REQUIRE(drawn == scores_after_one_tree(RowSelection{host_rows}));
+    REQUIRE(std::ranges::any_of(drawn, [](float score) { return score != 0.0F; }));
+}
+
+// The booster's half of the same pin: a resident fit under the bernoulli
+// sampler hands the device the draw, BONSAI_HOST_SAMPLE hands it the host
+// list, and the two fits are one model.
+TEMPLATE_TEST_CASE("CudaGrowers: a fit drawn on the device is its host-drawn twin",
+                   "[cuda][resident][fit]", CudaDepthwiseGrower, CudaObliviousGrower,
+                   CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a device row draw needs a usable CUDA device");
+    auto const data = make_regression(16384, 8, 137, /*binary=*/false,
+                                      /*weighted=*/true);
+    Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
+    cfg.dispatch.sampler_name            = "bernoulli";
+    cfg.sampler.subsample                = 0.8F;
+    cfg.tree_config.monotone_constraints = {1, 0, 0, 0, 0, 0, 0, 0};
+    auto const fit                       = [&](bool host_sample)
+    {
+        test::ScopedEnv const host = test::host_sample(host_sample);
+        return fit_bytes<TestType, MseBernoulliBooster<TestType>>(cfg, data, 20, false);
+    };
+    REQUIRE(fit(false) == fit(true));
+}
+
+TEST_CASE("CudaGrowers: a K-target fit drawn on the device is its host-drawn twin",
+          "[cuda][resident][fit]")
+{
+    test::skip_without_cuda("a device row draw needs a usable CUDA device");
+    auto const         data = make_regression(8192, 6, 139);
+    constexpr size_t   k    = 2;
+    std::vector<float> block(data.n_rows * k);
+    for (size_t r = 0; r < data.n_rows; ++r)
+    {
+        block[(r * k) + 0] = data.y[r];
+        block[(r * k) + 1] = (2.0F * data.raw[r * data.n_features]) - data.y[r];
+    }
+    Dataset const wide = Dataset::bin(data.view(), block, data.built.mappers, {});
+    REQUIRE(wide.n_targets() == k);
+    Config cfg              = reg_cfg();
+    cfg.objective.n_targets = k;
+    cfg.sampler.subsample   = 0.6F;
+    auto const fit          = [&](bool host_sample)
+    {
+        test::ScopedEnv const host = test::host_sample(host_sample);
+        MultiOutputBooster<MSEObjective, CudaDepthwiseGrower, BernoulliSampler> booster{
+            cfg};
+        for (int round = 0; round < 10; ++round)
+        {
+            booster.update_one_iter(wide);
+        }
+        std::vector<float> pred(data.n_rows * k);
+        booster.predict(data.view(), floats_out{pred});
+        return pred;
+    };
+    REQUIRE(fit(false) == fit(true));
 }
 
 namespace

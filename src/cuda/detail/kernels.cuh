@@ -10,6 +10,7 @@
 
 #include "bonsai/monotone.hpp"
 #include "bonsai/objective_traits.hpp"
+#include "bonsai/row_draw.hpp"
 #include "bonsai/split.hpp"
 
 #include "device_buffer.cuh"
@@ -823,6 +824,88 @@ __global__ void __launch_bounds__(k_part_block)
                           gh_out[dst]         = gh_in[op.offset + i];
                           lefts += __popc(mask[j]);
                       });
+}
+
+struct DrawMasks
+{
+    uint32_t mask[k_part_rows_per_thread];
+    uint32_t mine;
+};
+
+inline __device__ DrawMasks draw_masks(RowDraw const &draw, PartLane const &pl,
+                                       uint32_t n_rows)
+{
+    DrawMasks m{};
+#pragma unroll
+    for (uint32_t j = 0; j < k_part_rows_per_thread; ++j)
+    {
+        uint32_t const row  = part_row(pl, j);
+        bool const     keep = row < n_rows && draw.has(row);
+        m.mask[j]           = __ballot_sync(0xffffffffU, keep);
+        m.mine += keep ? 1U : 0U;
+    }
+    return m;
+}
+
+__global__ void __launch_bounds__(k_part_block)
+    draw_count_kernel(RowDraw draw, uint32_t n_rows, uint32_t *chunk_kept)
+{
+    __shared__ PartShared sh;
+    PartLane const        pl = part_lane(blockIdx.x);
+    DrawMasks const       m  = draw_masks(draw, pl, n_rows);
+    WarpPrefix const      wp = warp_prefix_in_block(sh, pl, m.mine);
+    if (threadIdx.x == 0)
+    {
+        chunk_kept[blockIdx.x] = wp.total;
+    }
+}
+
+__global__ void __launch_bounds__(k_part_block)
+    draw_write_kernel(RowDraw draw, uint32_t n_rows, uint32_t const *chunk_before,
+                      uint32_t *rows_out)
+{
+    __shared__ PartShared sh;
+    PartLane const        pl      = part_lane(blockIdx.x);
+    DrawMasks const       m       = draw_masks(draw, pl, n_rows);
+    WarpPrefix const      wp      = warp_prefix_in_block(sh, pl, m.mine);
+    uint32_t              kept    = chunk_before[blockIdx.x] + wp.before;
+    uint32_t const        lane_lt = (1U << pl.lane) - 1;
+    for_each_lane_row(pl, n_rows,
+                      [&](uint32_t j, uint32_t row)
+                      {
+                          if (((m.mask[j] >> pl.lane) & 1U) != 0)
+                          {
+                              rows_out[kept + __popc(m.mask[j] & lane_lt)] = row;
+                          }
+                          kept += __popc(m.mask[j]);
+                      });
+}
+
+inline uint32_t draw_rows(RowDraw const &draw, uint32_t n_rows,
+                          Staged<uint32_t> &chunk_kept, uint32_t *rows_out)
+{
+    if (n_rows == 0)
+    {
+        return 0;
+    }
+    uint32_t const n_chunks = (n_rows + k_part_chunk - 1) / k_part_chunk;
+    chunk_kept.reserve(n_chunks);
+    draw_count_kernel<<<dim3(n_chunks), dim3(k_part_block)>>>(draw, n_rows,
+                                                              chunk_kept.device());
+    check(cudaGetLastError(), "draw count launch");
+    chunk_kept.fetch(n_chunks);
+    uint32_t n_kept = 0;
+    for (uint32_t &kept : chunk_kept.host)
+    {
+        uint32_t const before = n_kept;
+        n_kept += kept;
+        kept = before;
+    }
+    chunk_kept.sync();
+    draw_write_kernel<<<dim3(n_chunks), dim3(k_part_block)>>>(
+        draw, n_rows, chunk_kept.device(), rows_out);
+    check(cudaGetLastError(), "draw write launch");
+    return n_kept;
 }
 
 __global__ void stamp_kernel(uint32_t const *rows, PartOpDev const *segs,

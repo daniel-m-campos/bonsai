@@ -56,7 +56,7 @@ struct ProfileCounters
     double part_kernel_s = 0;
     double obj_kernel_s = 0, score_kernel_s = 0, renew_kernel_s = 0;
     double eval_kernel_s = 0;
-    size_t launches = 0, gpu_nodes = 0;
+    size_t launches = 0, gpu_nodes = 0, root_draws = 0;
 
     struct LevelCounters
     {
@@ -173,9 +173,9 @@ struct ProfileCounters
             std::println(stderr,
                          "cuda-round-decomp: root_sums={:.2f}s root_hist={:.2f}s "
                          "adv_memset={:.2f}s adv_hist={:.2f}s "
-                         "fin_stamp={:.2f}s fin_map={:.2f}s",
+                         "fin_stamp={:.2f}s fin_map={:.2f}s root_draws={}",
                          root_sums_s, root_hist_s, adv_memset_s, adv_hist_s,
-                         fin_stamp_s, fin_map_s);
+                         fin_stamp_s, fin_map_s, root_draws);
             std::println(stderr, "cuda-level-decomp:{}", level_hist_line());
             std::println(stderr, "cuda-part-decomp: kernel={:.3f}s", part_kernel_s);
             std::println(stderr,

@@ -4,6 +4,7 @@
 #include "bonsai/cuda/histogram_engine.hpp"
 #include "bonsai/dataset.hpp"
 #include "bonsai/histogram.hpp"
+#include "bonsai/row_draw.hpp"
 #include "bonsai/split.hpp"
 #include "bonsai/types.hpp"
 
@@ -118,6 +119,7 @@ struct CudaDeviceContext
         PartTiles              part_tiles;
         Staged<uint32_t>       nl_dev;
         Staged<uint32_t>       stamp_ids;
+        Staged<uint32_t>       draw_kept;
         DeviceBuffer<uint32_t> leaf_by_row;
         // perf: Pristine root row list for full-data fits: partitioning ping-pongs
         // the working rows buffer, so the identity permutation is cached once
@@ -407,9 +409,13 @@ struct CudaDeviceContext
                            uint32_t const *offsets, uint32_t const *counts,
                            hist_int_t *out, uint32_t const *slots);
     uint32_t   stage_root_rows(SplitInput const &root, bool identity);
+    uint32_t   stage_drawn_rows(RowDraw const &draw);
+    uint32_t   stage_root_rows(SplitInput const             &root,
+                               std::optional<RowDraw> const &draw);
     void       begin_tree(Dataset const &ds, floats_view grad, floats_view hess);
     void       begin_root(Dataset const &ds, floats_view grad, floats_view hess,
-                          SplitInput &root, std::span<feature_id_t const> selected);
+                          SplitInput &root, std::span<feature_id_t const> selected,
+                          std::optional<RowDraw> const &draw);
     void       stamp_leaves(std::span<CudaHistogramEngine::LeafStamp const> stamps);
     void       partition_level(Dataset const                                    &ds,
                                std::span<CudaHistogramEngine::PartitionOp const> ops,
@@ -429,7 +435,8 @@ struct CudaDeviceContext
 
     void leaf_begin_root(Dataset const &ds, TreeConfig const &config, floats_view grad,
                          floats_view hess, SplitInput &root,
-                         std::span<feature_id_t const> selected);
+                         std::span<feature_id_t const> selected,
+                         std::optional<RowDraw> const &draw);
     CudaHistogramEngine::LeafRound
          leaf_split(Dataset const &ds, CudaHistogramEngine::LeafPartOp const &op);
     void leaf_enqueue_fill(Dataset const &ds, bool in_b, uint32_t max_rows);

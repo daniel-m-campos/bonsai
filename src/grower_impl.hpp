@@ -452,6 +452,10 @@ struct DenseFrame
                 DenseBuild(static_cast<float>(selection.rows.size())),
                 std::move(out)};
     }
+    void root_opened(SplitInput const &root)
+    {
+        build.covers.front() = static_cast<float>(row_count_of(root));
+    }
     GrowResult<DenseTree> finish(Dataset const &ds, row_index_view rows);
 };
 
@@ -553,6 +557,7 @@ auto DepthwiseGrower<EngineT, SplitterT>::grow(Dataset const &ds, floats_view gr
                                            selected);
     slap(gd::GrowProfiler::instance().setup_s);
     current.push_back(step.make_root(selection));
+    frame.root_opened(current.front());
     while (build.depth < config().max_depth)
     {
         step.open_level(current, level_out);
@@ -790,6 +795,7 @@ auto LeafwiseGrower<EngineT, SplitterT>::grow_leaves(Dataset const &ds,
     slap(gd::GrowProfiler::instance().setup_s);
     gd::Candidate root        = step.open_root(selection);
     size_t        live_leaves = 1;
+    frame.root_opened(root.node);
 
     auto has_budget = [&]
     { return config().max_leaves == 0 || live_leaves < config().max_leaves; };

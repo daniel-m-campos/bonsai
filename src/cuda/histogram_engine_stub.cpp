@@ -63,7 +63,8 @@ void CudaHistogramEngine::populate(Dataset const & /*ds*/, floats_view /*grad*/,
 
 void CudaHistogramEngine::begin_root(Dataset const & /*ds*/, floats_view /*grad*/,
                                      floats_view /*hess*/, SplitInput & /*root*/,
-                                     std::span<feature_id_t const> /*selected*/)
+                                     std::span<feature_id_t const> /*selected*/,
+                                     std::optional<RowDraw> const & /*draw*/)
 {
     throw_unavailable();
 }
@@ -155,7 +156,8 @@ void CudaHistogramEngine::leaf_begin_root(Dataset const & /*ds*/,
                                           TreeConfig const & /*config*/,
                                           floats_view /*grad*/, floats_view /*hess*/,
                                           SplitInput & /*root*/,
-                                          std::span<feature_id_t const> /*selected*/)
+                                          std::span<feature_id_t const> /*selected*/,
+                                          std::optional<RowDraw> const & /*draw*/)
 {
     throw_unavailable();
 }
