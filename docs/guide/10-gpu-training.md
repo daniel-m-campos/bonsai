@@ -64,6 +64,8 @@ Leaf-wise and depthwise agree structurally at a capped depth with a full leaf bu
 
 The device-resident objective (MSE, LogLoss, Poisson, MAE, Huber, or Quantile; no DART; all-rows or Bernoulli sampling) arms for `cuda_leafwise` the same way it arms for `cuda_depthwise` and `cuda_levelwise`. There is nothing to configure: an eligible fit keeps labels and scores on the device for the whole fit, and `BONSAI_HOST_OBJECTIVE=1` forces the host path. The three constant-hessian objectives renew each leaf from its residuals after the tree is built; on the device that renewal is a radix selection of each leaf's k-th residual over the rows, four counting passes with no sort, so it stays on the device too. A fit whose rows carry weights selects the same way: each pass sums fixed-point weights per digit where the unweighted pass counts rows, and the host's weighted rule picks the digit, so the weights are honored without a sort either. The one fit that still renews on the host is `cuda_levelwise` under a monotone constraint, whose leaf table is reprojected after renewal.
 
+A resident fit under Bernoulli sampling draws its rows on the device as well. The draw is a function of the seed, the round and the row ([chapter 5](5-sampling.md)), so a kernel stages the kept rows where the host used to build a list and upload it. `BONSAI_HOST_SAMPLE=1` forces the host list, which names the same rows, so the two model files are equal. A fit over a view of the Dataset takes the host list.
+
 ## Try it
 
 No CUDA device on your machine? The [RunPod runbook](https://github.com/daniel-m-campos/bonsai/blob/main/docs/ops/runpod-runbook.md) gets you a validated GPU session for well under a dollar.
