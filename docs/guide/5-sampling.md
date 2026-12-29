@@ -22,7 +22,9 @@ After the reweighting, the expected gradient and hessian sums in every histogram
 
 A sampler is a C++ type that fills an index buffer with the rows to train on and returns how many it kept ([`include/bonsai/sampler.hpp`](../../include/bonsai/sampler.hpp)). GOSS is about 140 lines in [`src/sampler.cpp`](../../src/sampler.cpp), constructor validation included: `nth_element` to rank by $|g|$, `std::sample` for the rest, amplify in place, emit row ids in the order of the Dataset's row view (ascending for a plain fit, so later memory reads are sequential). On a bootstrap view a row can appear in the candidates more than once. GOSS amplifies such a row once, and a row with copies among both the kept and the picked rows takes the mean factor. A sampler receives the gradients and hessians as mutable spans so GOSS can scale the sampled rows in place; the booster recomputes both from the objective every iteration, so the scaling never outlives its tree.
 
-Selection: `dispatch.sampler_name = all_rows | bernoulli | goss`, with `sampler.subsample` / `sampler.top_rate` / `sampler.other_rate`.
+The Bernoulli draw carries nothing from one row to the next. Row $i$ of round $t$ is kept when a Philox counter generator, keyed on `booster.random_seed` and counted on $(i, t)$, returns a 32-bit word below `sampler.subsample` scaled to $2^{32}$ ([`include/bonsai/row_draw.hpp`](../../include/bonsai/row_draw.hpp)). Any thread can decide any row, so the host fills its list on every thread, and a CUDA grower whose objective runs on the device fills the list in a kernel, with no host list behind it. The same seed keeps the same rows on either plane. A fit resumed at round $t$ draws what an uninterrupted fit drew there, and the targets of one multi-target round share one sample. `sampler.generator = "mt19937"` restores the draw of releases up to 2.13, one variate after another from a single stream, which a model fit there needs to refit to the same bytes.
+
+Selection: `dispatch.sampler_name = all_rows | bernoulli | goss`, with `sampler.subsample` / `sampler.generator` / `sampler.top_rate` / `sampler.other_rate`.
 
 ## Try it
 
