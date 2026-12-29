@@ -3089,6 +3089,8 @@ Standings: cpu-tall
 
 ## 181. Levelwise scores a level on its projected leaf table (adopted)
 
+*Status 2026-12-29: the scalar pass now runs only on the features a lane bound cannot rule out, which is the bound "Rejected" below left unbuilt, taken against the pooled frontier. Same pod on an EPYC 9655, a 6,000 x 2,300 fit with one constrained feature reads 33.5% shorter with the same model bytes, and a 2.6M x 254 fit, where the pass was under 3% of the fit, reads inside its own spread (decision 185). The cost reading under "Measured: cost" compares two builds that grow different trees; decision 185 reads the pass against main.*
+
 **Decision.** Under a monotone constraint the level finder scores a cut on the leaf table that cut would leave once projected. Decision 115 scored every cut on its unconstrained children and projected the table once, after the last level, so a level could be spent on a cut whose gain the projection then took back. Now the finder takes each child's thresholded gradient sum and its hessian sum plus `lambda_l2`, pools the children along the chains `monotone_chains` gives (pool-adjacent-violators, one leaf at a time), and scores each pooled block as one leaf of the summed statistics. That sum is the regularized second-order objective of the projected table, so the gain a level is chosen on is the gain its finished table delivers. The gain is the pooled children's score minus the pooled frontier's. A feature is scored this way when it is constrained or an earlier level of the tree cut a constrained feature; until then a free feature keeps the unpooled lane scan bit for bit. A cut that no node of the frontier can make offers no gain, as it never did. The final projection now weighs a leaf by its hessian sum plus `lambda_l2` where it used the hessian sum, which makes the finder's score and the finished table the same optimization. The device level finder runs the same arithmetic in a second kernel beside the existing one, so `cuda_levelwise` chooses the cuts `levelwise` chooses.
 
 **Why.** A production fit reported it: weighted RMSE on 2.6M rows and 254 features, oblivious depth 6, one `+1` feature. Constrained bonsai trailed constrained CatBoost by about 5% of out-of-sample R², unconstrained the two tied, and one-at-a-time ablations of sampling, score function, borders, L2 and the CPU and CUDA histograms left only the handling of the constraint. CatBoost 1.2.10 projects each candidate's leaf values before it scores the candidate (`UpdateScores` in `catboost/private/libs/algo/scoring.cpp`, weights the leaf weight plus the scaled L2 term), read at the v1.2.10 tag. An oblivious tree at the default depth has six levels, so a level spent on a cut the projection undoes is a sixth of the tree.
@@ -3273,3 +3275,76 @@ The constraint holds under shrinkage on every grower. The three-constraint Calif
 **Not covered.** The clamped score was not isolated: the two libraries differ from bonsai in more than this, and the unconstrained pairing is the only control. No production data was read. The rate-0 arms are one recipe with one control, on the learning rate; row sampling, feature sampling and a floor on leaf size were not tuned against the rate. Every arm is read at its best round on the test rows, which flatters each arm alike and is not a way to choose a round. No weighted fit, no CUDA grower (the shrink pass is the booster's on both), and no rate between 0 and 0.01.
 
 **Reopener.** A constrained depthwise or leafwise fit trailing its reference on a matched recipe by the first reading, on two datasets. A workload where LightGBM `intermediate` beats `basic` by more than shrinkage adds. For a default rate: a production fit reading the gain at its own round count on more than one grower.
+
+## 185. The constrained level finder scores chains only where a lane bound allows (adopted)
+
+**Decision.** Once an oblivious tree holds a constrained level, `HistogramLevelSplitFinder::find` no longer scores every cut of every feature on its pooled chains. `scan_level_projected_in_bound_order` in `src/split.cpp` runs in three steps. `projected_gain_bounds` runs the eight-wide lane scan over every feature and keeps, per feature, the highest unprojected children score of any cut, less the pooled score of the frontier on that feature's own totals: an upper bound on the feature's projected gain. The feature with the highest bound is scored on its chains by the scalar pass decision 181 added, unchanged. Then the features whose bound reaches that gain are scored in falling order of bound on the team, each one skipped if its bound has fallen under the best gain any thread has found (`raise` on one atomic). `reduce_in_feature_order` picks the winner as before. A level cut before the tree holds a constrained level, where only the constrained features are projected, and an x86-64 host without AVX2 keep the full pass (`scan_level_projected`), as does `find_by_feature`, which is the reference the new path is tested against. The split is the same bits, pinned by INVARIANT `projected-bound-skips-no-winner`; a fit with no constraint does not enter the new code, and no model hash moves.
+
+**Why.** Decision 181 left the cost as its reopener: under a constraint the level's candidates are scored one at a time, and on a wide or finely binned frontier that pass is most of the find. The bound costs one lane scan, which is what an unconstrained level already pays. It holds because a pooled block scores as one leaf of the summed gradients and the summed weights, and pooling two leaves never raises their score, `(g1 + g2)^2 / (w1 + w2) <= g1^2 / w1 + g2^2 / w2` for positive weights, so a cut's pooled children score is at most its unpooled one, and the lane scan already sums the unpooled one for every cut. Both sides of the bound read one feature's own histogram, since two features' float totals differ. A relative slack of 1e-10 on the two scores covers the difference in summation order between the lanes and the chains; a sum of 64 nonnegative scores rounds by under 1e-14. A feature is skipped only when its bound is strictly under a gain some other feature reached, so it could not have won or tied, and the outcome does not depend on which thread raised the best gain first. Decision 181 rejected a bound without building one, reasoning that the pooled frontier sits below the unpooled one for every candidate alike. It does, and by the same amount for every feature, so it cancels: a feature is skipped when its best unpooled children score is under the pooled children score of the best feature found, and the counts below say how often that is.
+
+**The reading before the change.** The scalar pass does not grow with rows. M2, 4 threads, 60 rounds at depth 6, one `+1` feature, main: at 300,000 x 254 and 65 bins the find reads 0.13 s of a 3.21 s fit against 0.04 s with no constraint; at 255 bins with 5% of cells missing, 0.82 s of 3.59 s against 0.21 s; at 6,000 x 2,300 and 255 bins, 3.12 s of 4.14 s against 1.41 s. Decision 181's reading of 1.88 to 2.51 s at 300,000 x 254 compared 2.12.2 against that change, which grow different trees, and is not the cost of the pass. On the shape that decision started from, 2.6M x 254, the pass is under 1% of a fit at 65 bins and 2 to 3% at 255 bins with missing values, (the pod below reads 0.02 s of 5.62 s and 0.17 s of 5.97 s), so what this change buys grows with features and bins, not with rows.
+
+**How many features the bound leaves.** A probe build that is not in the tree counted, per constrained level, the features whose bound reached the level's winning gain, which is the fewest any order can score. 300,000 x 254 at 65 bins, 60 rounds:
+
+| data | one `+1` feature | ten `+1` features |
+|---|---|---|
+| signal as generated | 342 of 68,580 (0.5%) | 8,612 of 76,200 (11.3%) |
+| signal scaled to 5% | 887 of 21,590 (4.1%) | 2,733 of 34,290 (8.0%) |
+| truth falling in the constrained feature | 324 of 33,782 (1.0%) | 14,932 of 76,200 (19.6%) |
+| 255 bins, 5% missing, signal at 5% | 1,362 of 20,320 (6.7%) | 1,935 of 28,956 (6.7%) |
+
+**Measured: x86.** One rented pod, an EPYC 9655 host (Zen 5, two sockets, a 27-core quota), main at cd8be360 against this change, 16 threads, levelwise at depth 6, weighted RMSE, 60 rounds, learning rate 0.08, `lambda_l2` 3, synthetic data, one fit per process, the two builds alternating and their order flipped each pass: six passes on the first three shapes, four on the 2.6M-row shapes. Fit seconds with the find bucket of the grow profile in parentheses, at the min, then the same delta at the median and the passes in which this change's fit was the shorter:
+
+| rows x features | `+1` features | main | this change | delta | at the median | change shorter |
+|---|---|---|---|---|---|---|
+| 300,000 x 254, 65 bins | none | 0.91 (0.01) | 0.91 (0.01) | -0.2% | -2.8% | 5 of 6 |
+| 300,000 x 254, 65 bins | one | 0.94 (0.04) | 0.92 (0.02) | -2.4% | -3.1% | 5 of 6 |
+| 300,000 x 254, 65 bins | ten | 0.97 (0.06) | 0.94 (0.04) | -2.5% | +3.8% | 2 of 6 |
+| 300,000 x 254, 255 bins, 5% missing | none | 0.98 (0.04) | 0.98 (0.04) | +0.3% | +2.0% | 2 of 6 |
+| 300,000 x 254, 255 bins, 5% missing | one | 1.15 (0.20) | 1.00 (0.06) | -13.1% | -15.3% | 6 of 6 |
+| 300,000 x 254, 255 bins, 5% missing | ten | 1.23 (0.28) | 1.12 (0.17) | -8.5% | -6.9% | 6 of 6 |
+| 6,000 x 2,300, 255 bins | none | 0.93 (0.23) | 0.93 (0.23) | -0.5% | -1.8% | 5 of 6 |
+| 6,000 x 2,300, 255 bins | one | 1.44 (0.70) | 0.96 (0.25) | -33.5% | -32.7% | 6 of 6 |
+| 6,000 x 2,300, 255 bins | ten | 1.56 (0.85) | 1.00 (0.29) | -35.8% | -34.6% | 6 of 6 |
+| 2,600,000 x 254, 65 bins | none | 5.54 (0.02) | 5.53 (0.02) | -0.1% | -1.0% | 3 of 4 |
+| 2,600,000 x 254, 65 bins | one | 5.62 (0.04) | 5.59 (0.02) | -0.5% | +0.4% | 3 of 4 |
+| 2,600,000 x 254, 65 bins | ten | 5.70 (0.05) | 5.65 (0.03) | -0.8% | -3.8% | 3 of 4 |
+| 2,600,000 x 254, 255 bins, 5% missing | none | 5.82 (0.04) | 5.81 (0.04) | -0.2% | -0.3% | 1 of 4 |
+| 2,600,000 x 254, 255 bins, 5% missing | one | 5.97 (0.21) | 5.83 (0.06) | -2.3% | -2.1% | 3 of 4 |
+| 2,600,000 x 254, 255 bins, 5% missing | ten | 6.27 (0.26) | 6.15 (0.10) | -2.0% | -2.3% | 4 of 4 |
+
+The find bucket of every row with a constraint was the shorter in all 52 pairs. The rows with no constraint are the control: their find reads within the profile's 0.01 s in every pair, and their fit differs by less than its passes do. The fits of one build spread 5 to 14% on the first three shapes and 1 to 11% on the 2.6M-row shapes, so a fit difference under several percent is not resolved, the 2.6M-row rows among them; the two constrained 6,000 x 2,300 rows and the two constrained 255-bin 300,000-row rows are, each the shorter in six passes of six. The quota throttled 144 of about 2,080 periods while the first three shapes ran and 60 of about 7,960 while the 2.6M-row shapes ran, with the builds alternating inside both.
+
+**Measured: M2.** The same recipe at 4 threads, three fits per process and the min kept, two passes with the order flipped:
+
+| rows x features | `+1` features | main | this change | delta | at the median | change shorter |
+|---|---|---|---|---|---|---|
+| 300,000 x 254, 65 bins | none | 3.15 (0.04) | 3.18 (0.05) | +0.8% | +1.1% | 0 of 2 |
+| 300,000 x 254, 65 bins | one | 3.35 (0.14) | 3.31 (0.06) | -1.3% | -1.8% | 2 of 2 |
+| 300,000 x 254, 65 bins | ten | 3.69 (0.21) | 3.66 (0.14) | -0.7% | -1.2% | 2 of 2 |
+| 300,000 x 254, 255 bins, 5% missing | none | 3.39 (0.26) | 3.42 (0.26) | +0.6% | +0.3% | 0 of 2 |
+| 300,000 x 254, 255 bins, 5% missing | one | 4.06 (0.92) | 3.49 (0.30) | -14.0% | -14.4% | 2 of 2 |
+| 300,000 x 254, 255 bins, 5% missing | ten | 4.67 (1.31) | 4.12 (0.78) | -11.7% | -12.7% | 2 of 2 |
+| 300,000 x 254, 65 bins, signal at 5% | none | 3.48 (0.07) | 3.51 (0.07) | +0.7% | +0.2% | 1 of 2 |
+| 300,000 x 254, 65 bins, signal at 5% | one | 3.55 (0.11) | 3.52 (0.09) | -0.8% | +0.8% | 1 of 2 |
+| 300,000 x 254, 65 bins, signal at 5% | ten | 3.65 (0.17) | 3.59 (0.12) | -1.7% | -1.5% | 2 of 2 |
+| 300,000 x 254, 65 bins, truth falling | none | 3.73 (0.06) | 3.74 (0.06) | +0.4% | +0.2% | 0 of 2 |
+| 300,000 x 254, 65 bins, truth falling | one | 3.60 (0.13) | 3.51 (0.07) | -2.5% | -4.0% | 2 of 2 |
+| 300,000 x 254, 65 bins, truth falling | ten | 4.11 (0.27) | 4.07 (0.20) | -0.9% | +1.0% | 1 of 2 |
+| 6,000 x 2,300, 255 bins | none | 2.58 (1.51) | 2.54 (1.49) | -1.6% | -1.2% | 2 of 2 |
+| 6,000 x 2,300, 255 bins | one | 4.48 (3.39) | 2.65 (1.57) | -40.9% | -42.8% | 2 of 2 |
+| 6,000 x 2,300, 255 bins | ten | 4.86 (3.82) | 2.71 (1.63) | -44.3% | -43.2% | 2 of 2 |
+
+The machine was in other use during this run and the two passes of one build differ by up to 36%, so only the mins are read. An earlier run on a quieter machine, of this change before `group_of_filled` was split out of it, read the same: 40.8% and 45.2% shorter on the two constrained 6,000 x 2,300 rows and 17.3% and 14.3% on the two constrained 255-bin rows.
+
+**Identity.** Every fit of one cell is the same model bytes and the same predictions on both builds: 156 fits on the pod and 60 processes on the M2. A second script fits 72 cells on each build (40,000 x 64 and 6,000 x 2,300 with 3% of cells missing, a constant column and duplicated rows; levelwise at depths 1, 2, 5, 6 and 9, threads 1 to 4, with no constrained feature, one and nine, a cell with `lambda_l1`, a hessian floor and feature sampling; depthwise and leafwise controls) and its output is byte-identical between the builds on the pod and on the M2. `scripts/model_hash.py` prints `f798c1010c459ccc`, `10b7b8e8a1b324f8` and `835518e76e3f2cb0` on both builds on both hosts, and the `[split]` suite passes on both hosts.
+
+**Object code.** `split.cpp` at main against this change, the build's own flags, addresses masked. On arm64, 37 of main's 42 functions are the same instructions, the unconstrained level kernel (the body of `scan_level_by_group`) and every node kernel among them; the five that differ are the two `find` entry points, `scan_populated`, `scan_level_projected` and its loop, which carry the new argument or lost an inlined callee. On x86-64, 68 of main's 79 are the same instructions: the four AVX2 and four AVX-512 node kernels, both `accumulate_level` kernels and `scan_level_by_group` with its loop body among them. The eleven that differ are the same five and six `std::vector` helpers of 3 to 95 instructions.
+
+**Design lint.** `clone_windows` 31 to 37 and `shape_clone_windows` 378 to 382, pinned in this change. `accumulate_level_leaves` repeats the twelve-line loop of `accumulate_level` and adds one statement that keeps each parent's totals. Sharing the loop means editing the unconstrained level kernel, and sharing `level_group` with it was tried: with a second caller the helper stopped being inlined into that kernel, which compiled to 3,186 instructions against 3,346 on arm64 with 313 hunks of difference, and under `always_inline` it still compiled differently (3,269). The new scan builds its group in `group_of_filled` so that kernel keeps its instructions.
+
+**Rejected.** A lane form of the pooled pass, eight features or eight cuts abreast: pool-adjacent-violators pops a data-dependent number of blocks per leaf, and a faster pass still runs on every feature, where the bound removes 80 to 99.5% of the pass. Pruning single cuts inside a scored feature: within the features the bound leaves, about half the cuts still reach the winning gain (241,834 of the 4.8M cuts in the ten-feature column), so it halves a pass that is already 0.5 to 20% of what it was, for a per-cut bound kept in memory. Scoring the survivors in batches of doubling size: each batch is a parallel region, and on the M2 five regions a level cost more than the chains they ran. One fixed set after the first feature, with no shared best gain: 54,423 features scored against 25,848 at the least in the ten-feature column.
+
+**Not covered.** An Intel host: the pod type that draws a Xeon 6952P was out of stock in its usual data centers and the pod drew the EPYC, so the Granite Rapids host of decision 181's production fit is not measured. That production recipe and its data were not run; every number is synthetic data. Thread counts other than 16 on the pod and 4 on the M2. A frontier where most features pass the bound, which pays the full pass and one lane scan more: the highest share measured is 19.6%, and that row's fit read 0.9 to 1.7% shorter on the M2. A tree past six constrained levels, which scores its remaining levels unpooled as before and does not enter this path. The device level finder, which scores every candidate in its own kernel and is not changed.
+
+**Reopener.** A same-pod reading on an Intel host that puts any row over main by more than its passes spread. A constrained host fit whose find stays well over its unconstrained twin's, which would mean the bound leaves most features: a workload with many constrained features whose data runs against them is where it leaves the most. A measured gain from folding `accumulate_level_leaves` into `accumulate_level` with the unconstrained kernel's timing held on x86.
