@@ -1309,8 +1309,8 @@ void raise(std::atomic<double> &best, double gain)
 // perf: Pooling only lowers a level's children score, so the lane scan's
 // unprojected score bounds a feature's projected gain from above and the
 // scalar chains run on the few features whose bound reaches the best gain
-// found. M2, 6,000 x 2,300 at 255 bins, one +1 feature, 60 rounds: find 3.12
-// to 1.44 s, against 1.41 s with no constraint.
+// found. 6,000 x 2,300 at 255 bins, one +1 feature: find 0.70 to 0.25 s on an
+// EPYC 9655 (0.23 s with no constraint), 3.39 to 1.57 s on an M2 (1.49 s).
 SplitOutput scan_level_projected_in_bound_order(LevelParents const  &lp,
                                                 LevelMonotone const &mono,
                                                 TreeConfig const    &config)
