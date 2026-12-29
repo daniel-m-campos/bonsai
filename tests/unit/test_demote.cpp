@@ -24,7 +24,7 @@ struct DemoteFixture
 {
     TreeConfig      config;
     gd::LevelPlan   plan;
-    gd::DenseBuild  build{4.0F};
+    gd::DenseBuild  build;
     RecycledOutputs out;
 
     DemoteFixture()

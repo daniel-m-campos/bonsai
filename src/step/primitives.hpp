@@ -39,7 +39,7 @@ struct DenseBuild
     size_t                  n_leaves = 0;
     uint8_t                 depth    = 0;
 
-    explicit DenseBuild(float root_cover) : covers(1, root_cover)
+    DenseBuild() : covers(1, 0.0F)
     {
         nodes.emplace_back(DenseTree::leaf(0.0F));
     }

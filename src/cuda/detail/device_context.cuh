@@ -408,6 +408,7 @@ struct CudaDeviceContext
                            uint32_t max_rows, float2 const *gh, uint32_t const *rows,
                            uint32_t const *offsets, uint32_t const *counts,
                            hist_int_t *out, uint32_t const *slots);
+    bool       lists_whole_plane(SplitInput const &root) const;
     uint32_t   stage_root_rows(SplitInput const &root, bool identity);
     uint32_t   stage_drawn_rows(RowDraw const &draw);
     uint32_t   stage_root_rows(SplitInput const             &root,

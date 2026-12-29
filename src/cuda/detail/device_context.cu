@@ -793,6 +793,11 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
     lap(prof_counters.gh_upload_s);
 }
 
+bool CudaDeviceContext::lists_whole_plane(SplitInput const &root) const
+{
+    return root.rows.empty() && root.row_count == data.key.n_rows;
+}
+
 uint32_t CudaDeviceContext::stage_root_rows(SplitInput const &root, bool identity)
 {
     auto const n = static_cast<uint32_t>(identity ? root.row_count : root.rows.size());
@@ -847,8 +852,7 @@ uint32_t CudaDeviceContext::stage_root_rows(SplitInput const             &root,
     {
         return stage_drawn_rows(*draw);
     }
-    return stage_root_rows(root,
-                           root.rows.empty() && root.row_count == data.key.n_rows);
+    return stage_root_rows(root, lists_whole_plane(root));
 }
 
 void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
@@ -859,8 +863,7 @@ void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
     init_shared_limit();
     require_hist_fits(stage_selection(ds, selected));
 
-    bool const identity =
-        !draw && root.rows.empty() && root.row_count == data.key.n_rows;
+    bool const identity = !draw && lists_whole_plane(root);
 
     auto root_lap = prof_counters.lap();
     lvl.cur_is_a  = true;

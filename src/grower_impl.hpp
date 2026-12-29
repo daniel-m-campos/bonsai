@@ -444,13 +444,9 @@ struct DenseFrame
     DenseBuild        build;
     RecycledOutputs   out;
 
-    static DenseFrame open(bool resident, RowSelection const &selection,
-                           RecycledOutputs out)
+    static DenseFrame open(bool resident, RecycledOutputs out)
     {
-        return {resident,
-                {},
-                DenseBuild(static_cast<float>(selection.rows.size())),
-                std::move(out)};
+        return {resident, {}, DenseBuild(), std::move(out)};
     }
     void root_opened(SplitInput const &root)
     {
@@ -545,7 +541,7 @@ auto DepthwiseGrower<EngineT, SplitterT>::grow(Dataset const &ds, floats_view gr
     -> GrowResult<Tree>
 {
     namespace gd = grower_detail;
-    auto frame   = gd::DenseFrame::open(this->resident(), selection, begin_grow(ds));
+    auto frame   = gd::DenseFrame::open(this->resident(), begin_grow(ds));
     auto &[resident, slap, build, out] = frame;
     std::vector<SplitInput> current;
     std::vector<SplitInput> next;
@@ -772,7 +768,7 @@ auto LeafwiseGrower<EngineT, SplitterT>::grow_leaves(Dataset const &ds,
     -> GrowResult<Tree>
 {
     namespace gd = grower_detail;
-    auto frame   = gd::DenseFrame::open(this->resident(), selection, begin_grow(ds));
+    auto frame   = gd::DenseFrame::open(this->resident(), begin_grow(ds));
     auto &[resident, slap, build, out] = frame;
 
     auto gain_less = [](gd::Candidate const &a, gd::Candidate const &b)

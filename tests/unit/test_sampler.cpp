@@ -237,6 +237,12 @@ TEST_CASE("BernoulliSampler: an unknown generator throws ConfigError",
     CHECK_THROWS_AS(BernoulliSampler{cfg_with_generator(0.5F, "xoshiro")}, ConfigError);
 }
 
+TEST_CASE("SamplerConfig: the default generator is the counter draw",
+          "[sampler][bernoulli][ctor]")
+{
+    CHECK(SamplerConfig{}.generator == BernoulliSampler::k_counter_generator);
+}
+
 TEST_CASE("BernoulliSampler: p outside the unit interval throws ConfigError",
           "[sampler][bernoulli][error]")
 {
