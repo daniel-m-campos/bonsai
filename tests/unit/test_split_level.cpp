@@ -423,6 +423,14 @@ TEST_CASE("HistogramLevelSplitFinder: a projected gain is the projected table's 
     CHECK(valid > 200);
 }
 
+// INVARIANT: projected-bound-skips-no-winner
+// Once a tree holds a constrained level, find scores a feature on its chains
+// only if the feature's unprojected children score, less the pooled score of
+// the frontier, reaches the best projected gain found so far. Pooling only
+// lowers a score, so a feature it skips can neither win nor tie, and find
+// returns find_by_feature's split to the bit: over frontiers up to 32 nodes
+// and 48 features wide, with empty nodes, missing values, both signs, and a
+// repeated feature tying for the lead.
 TEST_CASE("HistogramLevelSplitFinder: a constrained tree's level matches the scan by "
           "feature on wide frontiers",
           "[split][level][monotone]")
