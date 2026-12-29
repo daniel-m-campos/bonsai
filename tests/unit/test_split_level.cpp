@@ -255,10 +255,16 @@ double reference_gain(MonotoneLevel const &level, feature_id_t fid, size_t b,
            parents.projected_objective(level.directions);
 }
 
-MonotoneLevel random_monotone_level(std::mt19937 &rng)
+struct LevelShape
 {
-    size_t const        depth        = rng() % 4;
-    size_t const        n_features   = 1 + (rng() % 5);
+    size_t max_depth    = 3;
+    size_t max_features = 5;
+};
+
+MonotoneLevel random_monotone_level(std::mt19937 &rng, LevelShape shape = {})
+{
+    size_t const        depth        = rng() % (shape.max_depth + 1);
+    size_t const        n_features   = 1 + (rng() % shape.max_features);
     bool const          with_missing = rng() % 2 == 0;
     std::vector<size_t> bins(n_features);
     for (size_t &n : bins)
@@ -283,6 +289,20 @@ MonotoneLevel random_monotone_level(std::mt19937 &rng)
         level.directions.push_back(constrained ? static_cast<int>(rng() % 3) - 1 : 0);
     }
     return level;
+}
+
+void repeat_first_feature(MonotoneLevel &level)
+{
+    for (SplitInput &node : level.frontier)
+    {
+        if (!node.hists.empty())
+        {
+            Histogram again{node.hists[0].size()};
+            again.add_cells(node.hists[0].all_cells());
+            node.hists.push_back(std::move(again));
+        }
+    }
+    level.cfg.monotone_constraints.push_back(level.cfg.monotone_constraints.front());
 }
 
 // The reference holds its table in float, as the tree does, so it agrees with
@@ -401,6 +421,34 @@ TEST_CASE("HistogramLevelSplitFinder: a projected gain is the projected table's 
         }
     }
     CHECK(valid > 200);
+}
+
+TEST_CASE("HistogramLevelSplitFinder: a constrained tree's level matches the scan by "
+          "feature on wide frontiers",
+          "[split][level][monotone]")
+{
+    std::mt19937 rng(3117);
+    size_t       projected = 0;
+    size_t       repeated  = 0;
+    for (int trial = 0; trial < 400; ++trial)
+    {
+        MonotoneLevel level =
+            random_monotone_level(rng, {.max_depth = 5, .max_features = 48});
+        if (trial % 4 == 0)
+        {
+            repeat_first_feature(level);
+        }
+        SplitOutput const want = HistogramLevelSplitFinder::find_by_feature(
+            level.frontier, level.cfg, level.directions);
+        REQUIRE(same_split(HistogramLevelSplitFinder::find(level.frontier, level.cfg,
+                                                           level.directions),
+                           want));
+        bool const scored = want.valid && has_monotone_constraint(level.directions);
+        projected += scored ? 1 : 0;
+        repeated += scored && trial % 4 == 0 && want.feature_id == 0 ? 1 : 0;
+    }
+    CHECK(projected > 150);
+    CHECK(repeated > 0);
 }
 
 TEST_CASE("HistogramLevelSplitFinder: a free feature keeps its unprojected gain until "
