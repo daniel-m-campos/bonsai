@@ -278,6 +278,12 @@ The level finder never builds a candidate's projected leaf table. It pools each 
 
 - enforced by: [`MonotoneChains: pooling a chain scores the projected table`](../tests/unit/test_monotone.cpp)
 
+### projected-bound-skips-no-winner
+
+Once a tree holds a constrained level, find scores a feature on its chains only if the feature's unprojected children score, less the pooled score of the frontier, reaches the best projected gain found so far. Pooling only lowers a score, so a feature it skips can neither win nor tie, and find returns find_by_feature's split to the bit: over frontiers up to 32 nodes and 48 features wide, with empty nodes, missing values, both signs, and a repeated feature tying for the lead.
+
+- enforced by: [`HistogramLevelSplitFinder: a constrained tree's level matches the scan by `](../tests/unit/test_split_level.cpp)
+
 ### random-seed-varies-feature-draws
 
 The booster seeds the grower's feature_fraction draws from random_seed and feature_seed together, so two fits that differ only in random_seed draw different columns under the default all_rows sampler, and a fit with both fixed is reproducible. Before this pin random_seed reached the row sampler only, and a seed set of five fits under all_rows was five copies.

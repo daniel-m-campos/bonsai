@@ -6,6 +6,7 @@
 #include "bonsai/types.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -828,6 +829,71 @@ SplitOutput scan_level_group(LevelParents const &lp, feature_id_t f0, feature_id
     return best;
 }
 
+struct LaneLeaves
+{
+    lane_d grad;
+    lane_d hess;
+};
+
+LevelGroup group_of_filled(LevelParents const &lp, feature_id_t f0, feature_id_t f1)
+{
+    LevelGroup g;
+    for (feature_id_t fid = f0; fid < f1; ++fid)
+    {
+        size_t const cuts = lp.front().hists[fid].prefix_size();
+        if (lp.front().hists[fid].size() == 0)
+        {
+            continue;
+        }
+        g.two_dirs  = g.two_dirs || missing_anywhere(lp, fid);
+        g.max_cuts  = std::max(g.max_cuts, cuts);
+        g.fids[g.n] = fid;
+        g.cuts[g.n] = cuts;
+        ++g.n;
+    }
+    return g;
+}
+
+template <bool TwoDirs>
+BONSAI_LANE_TARGET void
+accumulate_level_leaves(LevelParents const &lp, LevelGroup const &lg,
+                        LaneRule const &rule, lane_d *acc, LaneLeaves *leaves)
+{
+    LeftSums *const left = left_sums_buffer(lg.max_cuts);
+    for (size_t const p : lp.populated)
+    {
+        LaneGroup g;
+        g.clear();
+        for (size_t l = 0; l < lg.n; ++l)
+        {
+            g.add(lg.fids[l], lp.frontier[p].hists[lg.fids[l]], k_unconstrained);
+        }
+        LaneSums s;
+        sum_lanes(g, rule, left, s);
+        leaves[p] = {.grad = s.real_grad + s.miss_grad,
+                     .hess = s.real_hess + s.miss_hess};
+        accumulate_lanes_body<TwoDirs>(g, s, left, rule, acc);
+    }
+}
+
+template <bool TwoDirs>
+BONSAI_LANE_TARGET void best_children_score(LevelGroup const &lg, lane_d const *acc,
+                                            lane_d &best)
+{
+    constexpr size_t n_dirs = TwoDirs ? 2 : 1;
+    best                    = 0.0;
+    for (size_t b = 0; b < lg.max_cuts; ++b)
+    {
+        lane_i active;
+        lanes_with_cut<false>(lg.cuts, b, active);
+        for (size_t d = 0; d < n_dirs; ++d)
+        {
+            lane_d const &children = acc[(b * n_dirs) + d];
+            best                   = (active & (children > best)) ? children : best;
+        }
+    }
+}
+
 inline void update_best_for_feature_for_node(SplitInput const &input, feature_id_t fid,
                                              TreeConfig const &config,
                                              SplitOutput      &best)
@@ -1153,6 +1219,135 @@ SplitOutput scan_level_projected(LevelParents const &lp, LevelMonotone const &mo
     return reduce_in_feature_order(per_feature);
 }
 
+inline constexpr double k_rounding_slack = 1e-10;
+
+template <bool TwoDirs>
+void bound_group_gains(LevelParents const &lp, LevelMonotone const &mono,
+                       LevelGroup const &lg, LaneRule const &rule,
+                       std::span<double> bounds)
+{
+    static thread_local std::vector<lane_d>     acc;
+    static thread_local std::vector<LaneLeaves> leaves;
+    static thread_local std::vector<ScoreLeaf>  stack;
+    acc.assign(lg.max_cuts * (TwoDirs ? 2 : 1), lane_d(0.0));
+    leaves.assign(lp.frontier.size(), LaneLeaves{.grad = 0.0, .hess = 0.0});
+    stack.resize(mono.parents.chain_len);
+    accumulate_level_leaves<TwoDirs>(lp, lg, rule, acc.data(), leaves.data());
+    lane_d children;
+    best_children_score<TwoDirs>(lg, acc.data(), children);
+    for (size_t l = 0; l < lg.n; ++l)
+    {
+        double const parents =
+            chains_score(mono.parents, stack,
+                         [&](uint32_t p)
+                         {
+                             return score_leaf(leaves[p].grad[l], leaves[p].hess[l],
+                                               rule.l1, rule.l2);
+                         });
+        bounds[lg.fids[l]] =
+            children[l] - parents + (k_rounding_slack * (children[l] + parents));
+    }
+}
+
+std::vector<double> projected_gain_bounds(LevelParents const  &lp,
+                                          LevelMonotone const &mono,
+                                          TreeConfig const    &config)
+{
+    feature_id_t const  n_features = lp.front().hists.size();
+    std::vector<double> bounds(n_features, 0.0);
+    LaneRule const      rule = lane_rule(config);
+    parallel::for_each_index(
+        lane_groups(n_features),
+        [&](size_t g)
+        {
+            auto const f0 = static_cast<feature_id_t>(g * k_scan_lanes);
+            auto const f1 = static_cast<feature_id_t>(
+                std::min<size_t>((g + 1) * k_scan_lanes, n_features));
+            LevelGroup const lg = group_of_filled(lp, f0, f1);
+            if (lg.max_cuts == 0)
+            {
+                return;
+            }
+            if (lg.two_dirs)
+            {
+                bound_group_gains<true>(lp, mono, lg, rule, bounds);
+            }
+            else
+            {
+                bound_group_gains<false>(lp, mono, lg, rule, bounds);
+            }
+        });
+    return bounds;
+}
+
+std::vector<feature_id_t> by_falling_bound(std::span<double const> bounds, double floor,
+                                           feature_id_t scored)
+{
+    std::vector<feature_id_t> order;
+    for (feature_id_t fid = 0; fid < bounds.size(); ++fid)
+    {
+        if (fid != scored && bounds[fid] > 0.0 && bounds[fid] >= floor)
+        {
+            order.push_back(fid);
+        }
+    }
+    std::ranges::sort(
+        order, [&](feature_id_t a, feature_id_t b)
+        { return bounds[a] != bounds[b] ? bounds[a] > bounds[b] : a < b; });
+    return order;
+}
+
+void raise(std::atomic<double> &best, double gain)
+{
+    double seen = best.load(std::memory_order_relaxed);
+    while (seen < gain &&
+           !best.compare_exchange_weak(seen, gain, std::memory_order_relaxed))
+    {
+    }
+}
+
+// perf: Pooling only lowers a level's children score, so the lane scan's
+// unprojected score bounds a feature's projected gain from above and the
+// scalar chains run on the few features whose bound reaches the best gain
+// found. M2, 6,000 x 2,300 at 255 bins, one +1 feature, 60 rounds: find 3.12
+// to 1.44 s, against 1.41 s with no constraint.
+SplitOutput scan_level_projected_in_bound_order(LevelParents const  &lp,
+                                                LevelMonotone const &mono,
+                                                TreeConfig const    &config)
+{
+    if (!mono.tree_constrained)
+    {
+        return scan_level_projected(lp, mono, config);
+    }
+    std::vector<double> const bounds = projected_gain_bounds(
+        {.frontier = lp.frontier, .populated = lp.populated}, mono, config);
+    auto const top = static_cast<feature_id_t>(
+        std::ranges::distance(bounds.begin(), std::ranges::max_element(bounds)));
+    double const min_gain = config.min_gain_to_split;
+    if (bounds[top] <= 0.0 || bounds[top] < min_gain)
+    {
+        return {};
+    }
+    std::vector<SplitOutput> per_feature(bounds.size());
+    update_best_for_projected_feature(lp, mono, top, config, per_feature[top]);
+    std::atomic<double>             best_gain{per_feature[top].gain};
+    std::vector<feature_id_t> const rest =
+        by_falling_bound(bounds, std::max(best_gain.load(), min_gain), top);
+    parallel::for_each_index(
+        rest.size(),
+        [&](size_t rank)
+        {
+            feature_id_t const fid = rest[rank];
+            if (bounds[fid] < best_gain.load(std::memory_order_relaxed))
+            {
+                return;
+            }
+            update_best_for_projected_feature(lp, mono, fid, config, per_feature[fid]);
+            raise(best_gain, per_feature[fid].gain);
+        });
+    return reduce_in_feature_order(per_feature);
+}
+
 SplitOutput lower_feature_on_tie(SplitOutput const &a, SplitOutput const &b)
 {
     if (!a.valid || !b.valid)
@@ -1166,10 +1361,13 @@ SplitOutput lower_feature_on_tie(SplitOutput const &a, SplitOutput const &b)
     return a.feature_id <= b.feature_id ? a : b;
 }
 
-using LevelScan = SplitOutput (&)(LevelParents const &, TreeConfig const &);
+using LevelScan     = SplitOutput (&)(LevelParents const &, TreeConfig const &);
+using ProjectedScan = SplitOutput (&)(LevelParents const &, LevelMonotone const &,
+                                      TreeConfig const &);
 
 SplitOutput scan_populated(FrontierInput frontier, TreeConfig const &config,
-                           std::span<int const> level_directions, LevelScan scan)
+                           std::span<int const> level_directions, LevelScan scan,
+                           ProjectedScan scan_projected)
 {
     std::vector<size_t> const populated = populated_parents(frontier);
     if (populated.empty())
@@ -1189,7 +1387,7 @@ SplitOutput scan_populated(FrontierInput frontier, TreeConfig const &config,
         .frontier = frontier, .populated = populated, .projected = projected};
     SplitOutput const unprojected =
         mono.tree_constrained ? SplitOutput{} : scan(lp, config);
-    return lower_feature_on_tie(unprojected, scan_level_projected(lp, mono, config));
+    return lower_feature_on_tie(unprojected, scan_projected(lp, mono, config));
 }
 
 } // namespace
@@ -1239,9 +1437,13 @@ SplitOutput HistogramLevelSplitFinder::find(FrontierInput        frontier,
                                             TreeConfig const    &config,
                                             std::span<int const> level_directions)
 {
-    return scan_populated(frontier, config, level_directions,
-                          lanes_available() ? scan_level_by_group
-                                            : scan_level_by_feature);
+    if (lanes_available())
+    {
+        return scan_populated(frontier, config, level_directions, scan_level_by_group,
+                              scan_level_projected_in_bound_order);
+    }
+    return scan_populated(frontier, config, level_directions, scan_level_by_feature,
+                          scan_level_projected);
 }
 
 SplitOutput
@@ -1249,7 +1451,8 @@ HistogramLevelSplitFinder::find_by_feature(FrontierInput        frontier,
                                            TreeConfig const    &config,
                                            std::span<int const> level_directions)
 {
-    return scan_populated(frontier, config, level_directions, scan_level_by_feature);
+    return scan_populated(frontier, config, level_directions, scan_level_by_feature,
+                          scan_level_projected);
 }
 
 } // namespace bonsai
