@@ -4,6 +4,10 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+
+- **A levelwise fit under a monotone constraint scores far fewer candidates on its chains on the host.** Once a tree held a constrained level, the level finder scored every cut of every feature with a scalar pass. It now bounds each feature's gain from the eight-wide scan an unconstrained level already runs, and runs the scalar pass only on the features whose bound reaches the best gain found: 0.5 to 20% of them on the data measured. Same pod against main on an EPYC 9655 at 16 threads, a 6,000 x 2,300 fit at 255 bins with one `+1` feature reads 33.5% shorter (1.44 to 0.96 s), a 300,000 x 254 fit at 255 bins with 5% of cells missing 13.1%, and on an M2 the two read 40.9% and 14.0%. A 2.6M x 254 fit, where the pass was under 3% of the fit, reads 0.5 to 2.3% shorter at the min, which is inside its own spread. A fit with no constraint does not enter the new code and reads within 0.5% on the pod. The split chosen is the same bits, so no model moves, constrained or not. No Intel host was measured ([decision 185](docs/decisions.md#185-the-constrained-level-finder-scores-chains-only-where-a-lane-bound-allows-adopted)).
+
 ## [2.13.0] - 2026-12-20
 
 A minor release for two features around monotone constraints. A levelwise or `cuda_levelwise` fit under a monotone constraint now chooses each level on its projected leaf table: California Housing with `+1` on MedInc reads R² 0.825 where 2.12.2 read 0.792 and CatBoost reads 0.825 (decision 181). Model shrinkage, CatBoost's `model_shrink_rate`, joins the booster as an opt-in knob on every grower and objective, on the host and on a CUDA grower, with its CatBoost translation in `bonsai.interop` (decision 182). A model fitted with no constraint and no rate is byte-identical to 2.12.2's on the host and the device. The cpu-tall and cpu-wide standings are measured again for this release, because their levelwise cells run the host level scan, which gained one check per feature; the other axes keep their last measurement, carried forward on model-hash evidence (decision 183).
