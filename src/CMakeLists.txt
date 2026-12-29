@@ -86,7 +86,7 @@ target_include_directories(bonsai_sampler PUBLIC
     ${CMAKE_SOURCE_DIR}/include
 )
 
-target_link_libraries(bonsai_sampler PUBLIC bonsai_warnings)
+target_link_libraries(bonsai_sampler PUBLIC bonsai_parallel bonsai_warnings)
 
 # ---- bonsai_booster: header-only Booster<O,G,Sa> training loop --------------
 #

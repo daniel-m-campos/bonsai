@@ -35,6 +35,7 @@
 #include "bonsai/detail/perf.hpp"
 #include "bonsai/io/csv.hpp"
 #include "bonsai/registry/make_booster.hpp"
+#include "bonsai/registry/names.hpp"
 #include "bonsai/registry/objective_dispatch.hpp"
 #include "bonsai/types.hpp"
 
@@ -233,6 +234,10 @@ void continue_model_field(std::string_view key, bool stated, T &value,
 Config reconcile_warm_start(Config cfg, Config const &loaded_cfg,
                             std::vector<std::string> const &stated_keys)
 {
+    if (!has_row_draw(loaded_cfg.dispatch.sampler_name))
+    {
+        cfg.sampler.generator = loaded_cfg.sampler.generator;
+    }
     Config const defaults;
     auto const   model_field = [&](auto const &section, auto const &field)
     {

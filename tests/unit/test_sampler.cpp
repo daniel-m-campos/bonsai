@@ -9,6 +9,8 @@
 
 #include "bonsai/config/config.hpp"
 #include "bonsai/config/errors.hpp"
+#include "bonsai/parallel.hpp"
+#include "bonsai/row_draw.hpp"
 #include "bonsai/sampler.hpp"
 #include "bonsai/types.hpp"
 
@@ -38,6 +40,37 @@ bool is_member(std::vector<row_id_t> const &candidates, row_id_t r)
     return std::ranges::find(candidates, r) != candidates.end();
 }
 
+Config cfg_with_generator(float p, char const *generator)
+{
+    Config cfg            = cfg_with_subsample(p);
+    cfg.sampler.generator = generator;
+    return cfg;
+}
+
+std::vector<row_id_t> sampled(BernoulliSampler const &s, std::mt19937 &rng,
+                              size_t round, std::vector<row_id_t> const &candidates)
+{
+    std::vector<row_id_t> out(candidates.size());
+    out.resize(s.sample({}, {}, rng, round, candidates, out));
+    return out;
+}
+
+// What the draw keeps, one position at a time on the calling thread: the
+// definition sample() is held to.
+std::vector<row_id_t> kept_by(RowDraw const               &draw,
+                              std::vector<row_id_t> const &candidates)
+{
+    std::vector<row_id_t> kept;
+    for (size_t position = 0; position < candidates.size(); ++position)
+    {
+        if (draw.has(static_cast<uint32_t>(position)))
+        {
+            kept.push_back(candidates[position]);
+        }
+    }
+    return kept;
+}
+
 } // namespace
 
 TEST_CASE("AllRowsSampler: returns full iota regardless of grad/hess",
@@ -47,7 +80,7 @@ TEST_CASE("AllRowsSampler: returns full iota regardless of grad/hess",
     auto const            candidates = identity(5);
     std::vector<row_id_t> out(5);
     std::mt19937          rng(0);
-    size_t const          n = s.sample({}, {}, rng, candidates, out);
+    size_t const          n = s.sample({}, {}, rng, 0, candidates, out);
     REQUIRE(n == out.size());
     for (size_t i = 0; i < out.size(); ++i)
     {
@@ -62,7 +95,7 @@ TEST_CASE("BernoulliSampler: subsample=1.0 short-circuits to iota",
     auto const            candidates = identity(8);
     std::vector<row_id_t> out(8);
     std::mt19937          rng(0);
-    size_t const          n = s.sample({}, {}, rng, candidates, out);
+    size_t const          n = s.sample({}, {}, rng, 0, candidates, out);
     REQUIRE(n == out.size());
     for (size_t i = 0; i < out.size(); ++i)
     {
@@ -78,7 +111,7 @@ TEST_CASE("BernoulliSampler: subsample=0.5 selects ~half of rows",
     auto const            candidates = identity(n_rows);
     std::vector<row_id_t> out(n_rows);
     std::mt19937          rng(42);
-    size_t const          n = s.sample({}, {}, rng, candidates, out);
+    size_t const          n = s.sample({}, {}, rng, 0, candidates, out);
 
     // 5-sigma envelope: mean=5000, var=n*p*(1-p)=2500, sigma=50, so 5sigma=250.
     auto const lo = 5000 - 250;
@@ -93,25 +126,115 @@ TEST_CASE("BernoulliSampler: subsample=0.5 selects ~half of rows",
     }
 }
 
-TEST_CASE("BernoulliSampler: same seed → same selection",
+TEST_CASE("Philox: the reference's known answers", "[sampler][bernoulli]")
+{
+    // The three philox2x32 rows at ten rounds of Random123's known-answer
+    // file: counter words, key, output words.
+    CHECK(philox(0x00000000U, 0x00000000U, 0x00000000U) == 0xFF1DAE596CD10DF2U);
+    CHECK(philox(0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU) == 0x2C3F628BAB4FD7ADU);
+    CHECK(philox(0x243F6A88U, 0x85A308D3U, 0x13198A2EU) == 0xDD7CE038F62A4C12U);
+}
+
+TEST_CASE("RowDraw: a fraction keeps that share of positions", "[sampler][bernoulli]")
+{
+    // Counts from a Python transcription of the generator's definition, the
+    // first 10,000 positions.
+    auto const kept_of = [](RowDraw const &draw)
+    {
+        size_t kept = 0;
+        for (uint32_t position = 0; position < 10000; ++position)
+        {
+            kept += draw.has(position) ? 1U : 0U;
+        }
+        return kept;
+    };
+    RowDraw const third = RowDraw::of(42, 7, 0.3F);
+    CHECK(third.keep_below == 1288490240U);
+    CHECK(kept_of(third) == 3073);
+    CHECK(kept_of(RowDraw::of(42, 8, 0.3F)) == 3077);
+    CHECK(kept_of(RowDraw::of(42, 0, 0.5F)) == 5084);
+    CHECK(RowDraw::of(42, 0, 0.5F).keep_below == 2147483648U);
+    CHECK(kept_of(RowDraw::of(42, 0, 1.0F)) == 10000);
+    CHECK(kept_of(RowDraw::of(42, 0, 0.0F)) == 0);
+}
+
+// INVARIANT: bernoulli-draw-is-the-rounds-row-draw
+// Under the philox generator the sampler's list is the candidates at the
+// positions its RowDraw keeps, in candidate order, on any thread count, and
+// the mt19937 stream is left where it was. A device kernel stages the same
+// list from the draw alone, so a host list that reads one variate more or
+// keys on anything but the position would train a different model there.
+TEST_CASE("BernoulliSampler: the philox draw keeps what its RowDraw keeps",
           "[sampler][bernoulli][determinism]")
 {
-    constexpr size_t      n_rows = 1000;
-    BernoulliSampler      s1{cfg_with_subsample(0.3F)};
-    BernoulliSampler      s2{cfg_with_subsample(0.3F)};
-    auto const            candidates = identity(n_rows);
-    std::vector<row_id_t> out1(n_rows);
-    std::vector<row_id_t> out2(n_rows);
-    std::mt19937          rng1(123);
-    std::mt19937          rng2(123);
+    BernoulliSampler const s{cfg_with_subsample(0.3F)};
+    std::mt19937           rng(123);
 
-    size_t const n1 = s1.sample({}, {}, rng1, candidates, out1);
-    size_t const n2 = s2.sample({}, {}, rng2, candidates, out2);
-    REQUIRE(n1 == n2);
-    for (size_t i = 0; i < n1; ++i)
+    SECTION("the positions a transcription of the generator keeps")
     {
-        CHECK(out1[i] == out2[i]);
+        std::vector<row_id_t> const expected{2,  4,  6,  13, 19, 20, 22, 24,
+                                             26, 27, 30, 37, 38, 39, 40, 43,
+                                             44, 46, 49, 51, 52, 53, 54, 58};
+        CHECK(sampled(s, rng, 7, identity(64)) == expected);
     }
+    SECTION("over a scattered list longer than one chunk, on one thread and four")
+    {
+        std::vector<row_id_t> candidates(100'003);
+        for (size_t i = 0; i < candidates.size(); ++i)
+        {
+            candidates[i] = static_cast<row_id_t>((i * 7) + 3);
+        }
+        auto const expected = kept_by(*s.draw(7), candidates);
+        parallel::set_n_threads(1);
+        auto const on_one = sampled(s, rng, 7, candidates);
+        parallel::set_n_threads(4);
+        auto const on_four = sampled(s, rng, 7, candidates);
+        parallel::set_n_threads(0);
+        CHECK(on_one == expected);
+        CHECK(on_four == expected);
+    }
+    SECTION("another round or another seed draws another list")
+    {
+        Config reseeded                     = cfg_with_subsample(0.3F);
+        reseeded.booster_config.random_seed = 7;
+        auto const candidates               = identity(1000);
+        auto const round_seven              = sampled(s, rng, 7, candidates);
+        CHECK(sampled(s, rng, 7, candidates) == round_seven);
+        CHECK(sampled(s, rng, 8, candidates) != round_seven);
+        CHECK(sampled(BernoulliSampler{reseeded}, rng, 7, candidates) != round_seven);
+    }
+    CHECK(rng == std::mt19937(123));
+}
+
+TEST_CASE("BernoulliSampler: a fraction of one has no draw", "[sampler][bernoulli]")
+{
+    CHECK_FALSE(BernoulliSampler{cfg_with_subsample(1.0F)}.draw(0).has_value());
+    CHECK_FALSE(
+        BernoulliSampler{cfg_with_generator(0.3F, "mt19937")}.draw(0).has_value());
+    CHECK(BernoulliSampler{cfg_with_subsample(0.3F)}.draw(0).has_value());
+}
+
+// INVARIANT: mt19937-generator-draws-as-before-the-knob
+// sampler.generator = "mt19937" is the draw of every release up to 2.13: one
+// std::bernoulli_distribution variate of the booster's stream per candidate,
+// in order, whatever the round. A model fit there refits to the same bytes
+// only while this holds. The positions are libc++'s for seed 42.
+TEST_CASE("BernoulliSampler: the mt19937 generator draws as the releases before "
+          "the knob did",
+          "[sampler][bernoulli][determinism]")
+{
+    BernoulliSampler const      s{cfg_with_generator(0.3F, "mt19937")};
+    std::mt19937                rng(42);
+    std::vector<row_id_t> const expected{1,  5,  8,  10, 13, 17, 18, 21, 23,
+                                         24, 32, 36, 37, 38, 42, 44, 47, 49};
+    CHECK(sampled(s, rng, 7, identity(64)) == expected);
+    CHECK(sampled(s, rng, 7, identity(9936)).size() == 2974 - expected.size());
+}
+
+TEST_CASE("BernoulliSampler: an unknown generator throws ConfigError",
+          "[sampler][bernoulli][error]")
+{
+    CHECK_THROWS_AS(BernoulliSampler{cfg_with_generator(0.5F, "xoshiro")}, ConfigError);
 }
 
 TEST_CASE("BernoulliSampler: p outside the unit interval throws ConfigError",
@@ -148,7 +271,7 @@ TEST_CASE("GossSampler: keeps top-|grad| rows and amplifies sampled rest",
     std::vector<row_id_t> out(10);
     std::mt19937          rng(42);
 
-    size_t const n = s.sample(grad, hess, rng, candidates, out);
+    size_t const n = s.sample(grad, hess, rng, 0, candidates, out);
     // top 2 + 2 sampled others.
     REQUIRE(n == 4);
 
@@ -196,7 +319,7 @@ TEST_CASE("GossSampler: same seed → same selection and scaling",
         auto const            candidates = identity(10);
         std::vector<row_id_t> out(10);
         std::mt19937          rng(7);
-        size_t const          n = s.sample(grad, hess, rng, candidates, out);
+        size_t const          n = s.sample(grad, hess, rng, 0, candidates, out);
         out.resize(n);
         return std::pair{out, grad};
     };
@@ -217,7 +340,7 @@ TEST_CASE("AllRowsSampler: copies the candidate list verbatim",
     std::vector<row_id_t> const candidates{7, 3, 3, 900, 42};
     std::vector<row_id_t>       out(candidates.size());
     std::mt19937                rng(0);
-    size_t const                n = s.sample({}, {}, rng, candidates, out);
+    size_t const                n = s.sample({}, {}, rng, 0, candidates, out);
     REQUIRE(n == candidates.size());
     CHECK(out == candidates);
 }
@@ -238,7 +361,7 @@ TEST_CASE("BernoulliSampler: draws out of the candidates, not the whole range",
     BernoulliSampler      s{cfg_with_subsample(0.5F)};
     std::vector<row_id_t> out(n_candidates);
     std::mt19937          rng(42);
-    size_t const          n = s.sample({}, {}, rng, candidates, out);
+    size_t const          n = s.sample({}, {}, rng, 0, candidates, out);
 
     // Same 5-sigma envelope as the identity case: the draw is per candidate.
     CHECK(static_cast<int>(n) >= 4750);
@@ -260,7 +383,7 @@ TEST_CASE("BernoulliSampler: subsample=1.0 over candidates copies the list",
     std::vector<row_id_t> const candidates{4, 5, 6, 99, 100};
     std::vector<row_id_t>       out(candidates.size());
     std::mt19937                rng(0);
-    size_t const                n = s.sample({}, {}, rng, candidates, out);
+    size_t const                n = s.sample({}, {}, rng, 0, candidates, out);
     REQUIRE(n == candidates.size());
     CHECK(out == candidates);
 }
@@ -289,7 +412,7 @@ TEST_CASE("GossSampler: ranks and amplifies the candidate rows",
 
     std::vector<row_id_t> out(candidates.size());
     std::mt19937          rng(42);
-    size_t const          n = s.sample(grad, hess, rng, candidates, out);
+    size_t const          n = s.sample(grad, hess, rng, 0, candidates, out);
     REQUIRE(n == 4); // top 2 + 2 sampled others
 
     bool has7  = false;
@@ -357,7 +480,8 @@ TEST_CASE("GossSampler: a repeated candidate weighs like its materialized copies
         std::vector<float>    view_hess(row_grad.size(), 1.0F);
         std::vector<row_id_t> view_out(candidates.size());
         std::mt19937          view_rng(seed);
-        view_out.resize(s.sample(view_grad, view_hess, view_rng, candidates, view_out));
+        view_out.resize(
+            s.sample(view_grad, view_hess, view_rng, 0, candidates, view_out));
 
         std::vector<float> copy_grad(candidates.size());
         std::ranges::transform(candidates, copy_grad.begin(),
@@ -365,7 +489,7 @@ TEST_CASE("GossSampler: a repeated candidate weighs like its materialized copies
         std::vector<float>    copy_hess(candidates.size(), 1.0F);
         std::vector<row_id_t> copy_out(candidates.size());
         std::mt19937          copy_rng(seed);
-        copy_out.resize(s.sample(copy_grad, copy_hess, copy_rng,
+        copy_out.resize(s.sample(copy_grad, copy_hess, copy_rng, 0,
                                  identity(candidates.size()), copy_out));
 
         REQUIRE(view_out.size() == copy_out.size());
@@ -409,3 +533,7 @@ static_assert(!sampler_traits<BernoulliSampler>::reads_gradients,
 static_assert(sampler_traits<GossSampler>::reads_gradients,
               "GOSS ranks by |grad|, so the host must have them");
 static_assert(!sampler_traits<GossSampler>::copies_view_verbatim);
+static_assert(RowDrawSampler<BernoulliSampler>);
+static_assert(
+    !RowDrawSampler<AllRowsSampler> && !RowDrawSampler<GossSampler>,
+    "only a sampler that states its round as a RowDraw hands one to the device");

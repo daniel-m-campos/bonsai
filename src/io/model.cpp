@@ -30,6 +30,8 @@
 #include "bonsai/config/sections/all.hpp"
 #include "bonsai/registry/configurations.hpp"
 #include "bonsai/registry/make_booster.hpp"
+#include "bonsai/registry/names.hpp"
+#include "bonsai/sampler.hpp"
 #include "bonsai/tree.hpp"
 
 namespace bonsai
@@ -50,7 +52,8 @@ namespace cfg_int = config::internal;
 inline constexpr std::size_t k_num_sections =
     std::tuple_size_v<std::remove_cvref_t<decltype(cfg_int::all_sections)>>;
 
-constexpr std::array k_persist_skip{std::string_view{"device_id"}};
+constexpr std::array k_persist_skip{std::string_view{"device_id"},
+                                    std::string_view{"generator"}};
 
 constexpr bool persist_skip(std::string_view leaf)
 {
@@ -485,6 +488,32 @@ void write_file(std::string const &path, std::span<uint8_t const> bytes)
     }
 }
 
+constexpr std::string_view k_sampler                   = "sampler";
+constexpr std::string_view k_generator                 = "generator";
+constexpr std::string_view k_generator_before_the_knob = "mt19937";
+
+json config_to_json(Config const &cfg)
+{
+    json out = cfg;
+    if (has_row_draw(cfg.dispatch.sampler_name) &&
+        cfg.sampler.generator != k_generator_before_the_knob)
+    {
+        out[k_sampler][k_generator] = cfg.sampler.generator;
+    }
+    return out;
+}
+
+Config config_from_json(json const &j)
+{
+    auto cfg = j.get<Config>();
+    if (has_row_draw(cfg.dispatch.sampler_name))
+    {
+        cfg.sampler.generator = j.at(k_sampler).value(
+            std::string{k_generator}, std::string{k_generator_before_the_knob});
+    }
+    return cfg;
+}
+
 } // namespace
 
 void save_booster(IBooster const &booster, std::string const &path,
@@ -499,7 +528,7 @@ std::vector<uint8_t> save_booster_bytes(IBooster const   &booster,
     json root;
     root["magic"]       = std::string{k_magic};
     root["version"]     = k_format_version;
-    root["config"]      = cfg;
+    root["config"]      = config_to_json(cfg);
     root["bin_mappers"] = mappers_to_json(mappers);
 
     if (!save_dispatch(booster, cfg, root))
@@ -542,7 +571,7 @@ LoadedBooster load_booster_bytes(std::vector<uint8_t> const &bytes,
     }
 
     LoadedBooster out;
-    out.cfg     = root.at("config").get<Config>();
+    out.cfg     = config_from_json(root.at("config"));
     out.mappers = mappers_from_json(root.at("bin_mappers"));
     out.booster = make_booster(out.cfg);
 

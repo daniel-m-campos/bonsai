@@ -234,6 +234,52 @@ TEST_CASE("ModelIo: a saved model carries no device id", "[model_io][config]")
     CHECK(loaded.cfg == cfg);
 }
 
+// INVARIANT: generator-key-only-for-a-counter-draw
+// sampler.generator is written for a bernoulli model drawn by counter and for
+// nothing else. Every model written before the knob drew with mt19937 and has
+// no key, so a missing key loads as mt19937, a refit under mt19937 writes the
+// bytes that model had, and a model of any other sampler never carries a key
+// its fit did not read, whatever the config stated: under mt19937 every
+// model file is the one the releases before the knob wrote.
+TEST_CASE("ModelIo: the generator key is written for a counter draw only",
+          "[model_io][config]")
+{
+    auto const [mappers, train, batch] = build(separable_batch());
+    auto const saved_text              = [&](Config const &cfg)
+    {
+        auto booster = make_booster(cfg);
+        booster->update_one_iter(train);
+        auto const bytes = io::save_booster_bytes(*booster, mappers, cfg);
+        return std::pair{std::string(bytes.begin(), bytes.end()),
+                         io::load_booster_bytes(bytes).cfg.sampler.generator};
+    };
+    Config cfg                = tiny_cfg();
+    cfg.dispatch.sampler_name = "bernoulli";
+    cfg.sampler.subsample     = 0.8F;
+
+    SECTION("a counter draw names its generator")
+    {
+        auto const [text, loaded] = saved_text(cfg);
+        CHECK(text.find("generator") != std::string::npos);
+        CHECK(loaded == "philox");
+    }
+    SECTION("an mt19937 draw is the file with no key")
+    {
+        cfg.sampler.generator     = "mt19937";
+        auto const [text, loaded] = saved_text(cfg);
+        CHECK(text.find("generator") == std::string::npos);
+        CHECK(loaded == "mt19937");
+    }
+    SECTION("a sampler that does not read the knob writes none")
+    {
+        cfg.dispatch.sampler_name = "all_rows";
+        cfg.sampler.generator     = "mt19937";
+        auto const [text, loaded] = saved_text(cfg);
+        CHECK(text.find("generator") == std::string::npos);
+        CHECK(loaded == SamplerConfig{}.generator);
+    }
+}
+
 TEST_CASE("ModelIo: committed v7 fixtures re-save byte-identically",
           "[model_io][fixture]")
 {

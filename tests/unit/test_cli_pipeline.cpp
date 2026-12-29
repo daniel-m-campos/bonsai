@@ -152,6 +152,49 @@ TEST_CASE("score_and_label_csv: labels match the CSV's label column",
     CHECK(sl.labels[3] == Catch::Approx(3.5F));
 }
 
+// INVARIANT: warm-start-holds-the-generator-only-where-the-sampler-reads-it
+// A model file carries sampler.generator only for a sampler that reads it, so
+// a model of any other sampler loads the default whatever its fit stated.
+// The warm start must not hold that against an invocation that restates the
+// fit's own config, or a shared config that pins mt19937 could fit a model
+// and then be refused when it continues it. On a bernoulli model the
+// generator is the model's, and a disagreement is refused like any other.
+TEST_CASE("reconcile_warm_start: the generator is the model's only under a sampler "
+          "that reads it",
+          "[cli_pipeline][edge]")
+{
+    Config stated;
+    stated.sampler.generator = "mt19937";
+    std::vector<std::string> const keys{"sampler.generator"};
+
+    SECTION("a sampler that does not read it takes any stated generator")
+    {
+        Config loaded;
+        loaded.dispatch.sampler_name = "goss";
+        stated.dispatch.sampler_name = "goss";
+        auto const merged            = reconcile_warm_start(stated, loaded, keys);
+        CHECK(merged.sampler.generator == loaded.sampler.generator);
+    }
+    SECTION("a bernoulli model refuses another generator and passes its own")
+    {
+        Config loaded;
+        loaded.dispatch.sampler_name = "bernoulli";
+        stated.dispatch.sampler_name = "bernoulli";
+        CHECK_THROWS_WITH(reconcile_warm_start(stated, loaded, keys),
+                          Catch::Matchers::ContainsSubstring("sampler.generator"));
+        loaded.sampler.generator = "mt19937";
+        CHECK(reconcile_warm_start(stated, loaded, keys).sampler.generator ==
+              "mt19937");
+    }
+    SECTION("a bernoulli model's generator is inherited when none is stated")
+    {
+        Config loaded;
+        loaded.dispatch.sampler_name = "bernoulli";
+        loaded.sampler.generator     = "mt19937";
+        CHECK(reconcile_warm_start(Config{}, loaded).sampler.generator == "mt19937");
+    }
+}
+
 TEST_CASE("reconcile_warm_start: inherits the loaded dispatch, refuses a "
           "disagreement",
           "[cli_pipeline][ctor][edge]")

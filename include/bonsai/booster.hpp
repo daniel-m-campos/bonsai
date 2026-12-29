@@ -628,7 +628,8 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
                 view.materialize_into(candidates_);
                 row_indices_.resize(view.size());
             }
-            return sampler_.sample(grad_, hess_, rng_, candidates_, row_indices_);
+            return sampler_.sample(grad_, hess_, rng_, n_iters(), candidates_,
+                                   row_indices_);
         }
     }
 

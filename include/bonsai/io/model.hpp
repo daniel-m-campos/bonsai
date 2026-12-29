@@ -32,6 +32,12 @@ LoadedBooster load_booster(std::string const &path);
 // save_booster_bytes plus a write, load_booster a read plus
 // load_booster_bytes, so bytes and file carry identical content (neither
 // carries the eval history, a training artifact).
+//
+// sampler.generator is written only for a bernoulli model drawn by counter. A
+// missing key loads as "mt19937" there, the draw of every model written
+// before the knob, so a refit under it serializes to the bytes it had, and as
+// the default on a model whose sampler does not read the knob
+// (invariants: generator-key-only-for-a-counter-draw).
 std::vector<uint8_t> save_booster_bytes(IBooster const   &booster,
                                         BinMappers const &mappers, Config const &cfg);
 // `source` names the file in the bad-magic message; empty for pickle bytes,

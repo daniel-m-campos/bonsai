@@ -30,10 +30,11 @@ using namespace bonsai; // NOLINT
 
 namespace
 {
-constexpr size_t k_rows     = 2048;
-constexpr size_t k_features = 4;
-constexpr size_t k_targets  = 3;
-constexpr size_t k_rounds   = 4;
+constexpr size_t k_rows          = 2048;
+constexpr size_t k_features      = 4;
+constexpr size_t k_targets       = 3;
+constexpr size_t k_rounds        = 4;
+constexpr float  k_kept_fraction = 0.6F;
 
 struct Table
 {
@@ -88,6 +89,7 @@ Config config_for(std::string_view objective, std::string_view grower,
     cfg.dispatch.objective_name      = std::string{objective};
     cfg.dispatch.grower_name         = std::string{grower};
     cfg.dispatch.sampler_name        = std::string{sampler};
+    cfg.sampler.subsample            = sampler == "bernoulli" ? k_kept_fraction : 1.0F;
     cfg.objective.n_targets          = n_targets;
     cfg.tree_config.max_depth        = 3;
     cfg.tree_config.max_leaves       = 8;
@@ -119,7 +121,8 @@ std::vector<float> predictions(IBooster const &booster, Table const &t, size_t w
 }
 
 void require_matches_single_fits(std::string_view grower, std::string_view objective,
-                                 bool singles_through_host_objective)
+                                 bool             singles_through_host_objective,
+                                 std::string_view sampler = "all_rows")
 {
     test::ScopedEnv const hatch = test::host_objective(singles_through_host_objective);
     Table const           t     = make_table();
@@ -127,7 +130,7 @@ void require_matches_single_fits(std::string_view grower, std::string_view objec
     Dataset const         wide    = Dataset::bin(t.view(), t.block, mappers, {});
     REQUIRE(wide.n_targets() == k_targets);
 
-    auto const multi = fit(config_for(objective, grower, "all_rows", k_targets), wide);
+    auto const multi = fit(config_for(objective, grower, sampler, k_targets), wide);
     REQUIRE(multi->n_iters() == k_rounds);
     REQUIRE(multi->n_trees() == k_rounds * k_targets);
     REQUIRE(multi->score_width() == k_targets);
@@ -138,7 +141,7 @@ void require_matches_single_fits(std::string_view grower, std::string_view objec
     {
         std::vector<float> const column = t.column(k);
         Dataset const            narrow = Dataset::bin(t.view(), column, mappers, {});
-        auto const single = fit(config_for(objective, grower, "all_rows", 1), narrow);
+        auto const single = fit(config_for(objective, grower, sampler, 1), narrow);
         std::vector<float> const want = predictions(*single, t, 1);
         for (size_t i = 0; i < k_rows; ++i)
         {
@@ -193,6 +196,22 @@ TEST_CASE("MultiOutputBooster: a K-target resident fit matches K resident fits",
     auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber", "quantile");
     CAPTURE(grower, objective);
     require_matches_single_fits(grower, objective, false);
+}
+
+// INVARIANT: multi-target-bernoulli-fit-matches-single-target-fits
+// The philox Bernoulli draw of a round is a function of the seed, the round
+// and the position, so the K trees of a round train on one sample, the one a
+// single-target fit draws in that round, and the bit-for-bit equality above
+// holds with rows sampled too. A draw that read a shared stream, as mt19937
+// does, would hand each target of a round its own rows and break it.
+TEST_CASE("MultiOutputBooster: a K-target Bernoulli fit matches K single-target fits",
+          "[booster][multi_target][bernoulli][fit]")
+{
+    auto const grower =
+        GENERATE(as<std::string_view>{}, "depthwise", "levelwise", "leafwise");
+    auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber");
+    CAPTURE(grower, objective);
+    require_matches_single_fits(grower, objective, false, "bernoulli");
 }
 
 TEST_CASE("MultiOutputBooster: a K-target model hands the device one plan per target",
