@@ -827,21 +827,46 @@ uint32_t CudaDeviceContext::stage_root_rows(SplitInput const &root, bool identit
     return n;
 }
 
+uint32_t CudaDeviceContext::stage_drawn_rows(RowDraw const &draw)
+{
+    if (!resident.armed)
+    {
+        throw std::logic_error(
+            "a drawn row selection needs the resident objective armed");
+    }
+    auto const n_rows = static_cast<uint32_t>(data.key.n_rows);
+    lvl.rows.reserve(n_rows);
+    ++prof_counters.root_draws;
+    return draw_rows(draw, n_rows, lvl.draw_kept, lvl.rows.data());
+}
+
+uint32_t CudaDeviceContext::stage_root_rows(SplitInput const             &root,
+                                            std::optional<RowDraw> const &draw)
+{
+    if (draw)
+    {
+        return stage_drawn_rows(*draw);
+    }
+    return stage_root_rows(root,
+                           root.rows.empty() && root.row_count == data.key.n_rows);
+}
+
 void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
                                    floats_view hess, SplitInput &root,
-                                   std::span<feature_id_t const> selected)
+                                   std::span<feature_id_t const> selected,
+                                   std::optional<RowDraw> const &draw)
 {
     init_shared_limit();
     require_hist_fits(stage_selection(ds, selected));
 
-    bool const identity = root.rows.empty() && root.row_count == data.key.n_rows;
-    auto const n = static_cast<uint32_t>(identity ? root.row_count : root.rows.size());
+    bool const identity =
+        !draw && root.rows.empty() && root.row_count == data.key.n_rows;
 
     auto root_lap = prof_counters.lap();
     lvl.cur_is_a  = true;
     lvl.depth     = 0;
     lvl.cur().reserve_zeroed(lvl.slot_cells(), "zero root slot");
-    stage_root_rows(root, identity);
+    uint32_t const n = stage_root_rows(root, draw);
     lvl.row_offsets.assign_one(0);
     lvl.row_counts.assign_one(n);
     lvl.slots.assign_one(0);
@@ -1319,7 +1344,8 @@ bool CudaDeviceContext::leaf_budget_ok(TreeConfig const &config, size_t n_select
 void CudaDeviceContext::leaf_begin_root(Dataset const &ds, TreeConfig const &config,
                                         floats_view /*grad*/, floats_view /*hess*/,
                                         SplitInput                   &root,
-                                        std::span<feature_id_t const> selected)
+                                        std::span<feature_id_t const> selected,
+                                        std::optional<RowDraw> const &draw)
 {
     init_shared_limit();
     size_t const max_slots    = leaf_max_slots(config);
@@ -1344,9 +1370,8 @@ void CudaDeviceContext::leaf_begin_root(Dataset const &ds, TreeConfig const &con
     check(cudaMemset(leaf.pool.data(), 0, lvl.slot_cells() * sizeof(hist_int_t)),
           "zero leaf root slot");
 
-    bool const     identity = root.rows.empty() && root.row_count == data.key.n_rows;
-    uint32_t const n        = stage_root_rows(root, identity);
-    leaf.segs[0]            = {0, n};
+    uint32_t const n = stage_root_rows(root, draw);
+    leaf.segs[0]     = {0, n};
     BuildSeg const root_seg{0, n, 0};
     leaf.build_seg.upload(&root_seg, 1);
     root_lap(prof_counters.root_stage_s);

@@ -101,7 +101,7 @@ class LeafStep<EngineT, SplitterT> : public TreeStep<EngineT>
     {
         GrowProfiler::Lap lap;
         SplitInput        root = device_root(sel);
-        engine_.leaf_begin_root(ds_, config_, grad_, hess_, root, selected_);
+        engine_.leaf_begin_root(ds_, config_, grad_, hess_, root, selected_, sel.draw);
         release_staged_rows(root);
         lap(GrowProfiler::instance().populate_s);
         std::array<uint32_t, 1> const slots{0};

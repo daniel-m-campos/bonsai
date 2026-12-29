@@ -110,6 +110,12 @@ A device root carries a host row list only until the engine stages it; from begi
 
 - enforced by: [`Resident: a one-leaf tree on a view matches the host path`](../tests/unit/test_cuda_resident.cpp)
 
+### device-row-draw-keeps-the-host-rows
+
+A drawn selection carries no row ids, so a tree grown from one can only have read rows the device staged itself. The scores that tree leaves on every row must equal, bit for bit, those of a grower handed the host list of the same draw: the draw kernels keep the positions RowDraw::keeps keeps, in order, through whole chunks, a partial last chunk, a fraction that empties most warps and one that fills them.
+
+- enforced by: [`CudaGrowers: a device row draw keeps the host draw's rows`](../tests/unit/test_cuda_resident.cpp)
+
 ### device-shrinkage-matches-host
 
 Model shrinkage scales the scores the device holds with one kernel whose arithmetic is the host's, anchor + factor * (score - anchor), before the round's gradients. So a resident fit at a nonzero rate agrees with the same fit under the host objective on every device plane, in both modes, with the initial score shrunk or kept, and the validation plane's scores shrink with them.

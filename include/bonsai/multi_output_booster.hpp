@@ -216,7 +216,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
         for (size_t k = 0; k < n_outputs(); ++k)
         {
             this->grower().resident_select(k);
-            RowSelection const rows = this->select_rows(train);
+            RowSelection const rows = this->select_resident_rows(train);
             auto res = this->grower().grow(train, floats_view{}, floats_view{}, rows);
             this->push_tree(std::move(res.tree));
         }

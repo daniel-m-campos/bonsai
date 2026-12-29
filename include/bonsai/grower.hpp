@@ -4,6 +4,7 @@
 #include "bonsai/dataset.hpp"
 #include "bonsai/histogram.hpp"
 #include "bonsai/objective_traits.hpp"
+#include "bonsai/row_draw.hpp"
 #include "bonsai/row_view.hpp"
 #include "bonsai/split.hpp"
 #include "bonsai/tree.hpp"
@@ -174,10 +175,11 @@ concept GPULevelEngine =
              std::span<typename T::LevelOp const> lops, std::span<uint32_t> counts,
              std::span<SplitInput const> level, std::span<SplitOutput> out,
              std::span<NodeTotals> child_sums, std::span<float const> init_scores,
-             std::span<int const> level_directions) {
+             std::span<int const>          level_directions,
+             std::optional<RowDraw> const &draw) {
         typename T::LevelOp;
         typename T::PartitionOp;
-        b.begin_root(ds, grad, hess, root, selected);
+        b.begin_root(ds, grad, hess, root, selected, draw);
         b.stamp_leaves(stamps);
         b.partition_level(ds, pops, counts);
         b.advance_level(ds, lops);
@@ -201,10 +203,11 @@ concept GPULeafEngine =
              std::span<typename T::LeafStamp const> stamps,
              typename T::LeafPartOp const &part_op, std::span<SplitInput const> nodes,
              std::span<uint32_t const> slots, std::span<SplitOutput> out,
-             std::span<NodeTotals> child_sums, std::span<float const> init_scores) {
+             std::span<NodeTotals> child_sums, std::span<float const> init_scores,
+             std::optional<RowDraw> const &draw) {
         typename T::LeafPartOp;
         typename T::LeafRound;
-        b.leaf_begin_root(ds, config, grad, hess, root, selected);
+        b.leaf_begin_root(ds, config, grad, hess, root, selected, draw);
         { b.leaf_split(ds, part_op) } -> std::convertible_to<typename T::LeafRound>;
         b.leaf_find(ds, config, nodes, slots, out, child_sums);
         b.leaf_stamp(stamps);

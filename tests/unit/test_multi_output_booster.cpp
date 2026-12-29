@@ -214,6 +214,18 @@ TEST_CASE("MultiOutputBooster: a K-target Bernoulli fit matches K single-target 
     require_matches_single_fits(grower, objective, false, "bernoulli");
 }
 
+TEST_CASE(
+    "MultiOutputBooster: a K-target fit drawn on the device matches K device fits",
+    "[cuda][resident][booster][multi_target][bernoulli][fit]")
+{
+    test::skip_without_cuda("no usable CUDA device");
+    auto const grower    = GENERATE(as<std::string_view>{}, "cuda_depthwise",
+                                    "cuda_levelwise", "cuda_leafwise");
+    auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber");
+    CAPTURE(grower, objective);
+    require_matches_single_fits(grower, objective, false, "bernoulli");
+}
+
 TEST_CASE("MultiOutputBooster: a K-target model hands the device one plan per target",
           "[booster][multi_target][predict]")
 {

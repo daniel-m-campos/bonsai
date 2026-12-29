@@ -153,9 +153,12 @@ class CudaHistogramEngine
     // Starts this tree on the device: builds the root histogram into slot 0
     // and fills root.sums/row_count. Throws ConfigError when the device cannot
     // hold the tree (a feature's bins exceed the shared-memory budget), naming
-    // the limit and the host-plane remedy.
+    // the limit and the host-plane remedy. A `draw` stages the plane rows it
+    // keeps in place of root's list, and throws std::logic_error unless the
+    // resident objective is armed.
     void begin_root(Dataset const &ds, floats_view grad, floats_view hess,
-                    SplitInput &root, std::span<feature_id_t const> selected);
+                    SplitInput &root, std::span<feature_id_t const> selected,
+                    std::optional<RowDraw> const &draw);
     // Records final leaf assignment for every row in the given slots'
     // segments (call before the level advances past them).
     void stamp_leaves(std::span<LeafStamp const> stamps);
@@ -230,10 +233,11 @@ class CudaHistogramEngine
     // Opens the tree's slot pool and builds the root into slot 0, filling
     // root.sums/row_count. Throws ConfigError when the histogram or the pool
     // budget cannot hold the tree, naming the limit and the host-plane
-    // remedy.
+    // remedy. A `draw` stages the root's rows as begin_root's does.
     void leaf_begin_root(Dataset const &ds, TreeConfig const &config, floats_view grad,
                          floats_view hess, SplitInput &root,
-                         std::span<feature_id_t const> selected);
+                         std::span<feature_id_t const> selected,
+                         std::optional<RowDraw> const &draw);
     // Routes one leaf's rows into two adjacent subranges of its own segment.
     LeafRound leaf_split(Dataset const &ds, LeafPartOp const &op);
     // Best split for the root alone or one sibling pair, nodes[i] held in pool
