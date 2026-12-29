@@ -8,6 +8,12 @@ The cross-file contracts. Each is stated once here and nowhere else; every other
 
 Breaking one of these fails the suite.
 
+### bernoulli-draw-is-the-rounds-row-draw
+
+Under the philox generator the sampler's list is the candidates at the positions its RowDraw keeps, in candidate order, on any thread count, and the mt19937 stream is left where it was. A device kernel stages the same list from the draw alone, so a host list that reads one variate more or keys on anything but the position would train a different model there.
+
+- enforced by: [`BernoulliSampler: the philox draw keeps what its RowDraw keeps`](../tests/unit/test_sampler.cpp)
+
 ### binned-walk-bit-identical-to-raw-walk
 
 Predicting through a Dataset carrying the model's own cuts is bit-identical to predicting through the raw matrix, across the whole family: predict, staged, leaf indices and SHAP contributions. This is a documented escape hatch ("pass a Dataset instead of X"), so a divergence would silently change answers for a caller who took the advice.
@@ -152,6 +158,12 @@ A row-narrowed view mints a FitId distinct from its parent's, and a copy shares 
 
 - enforced by: [`identity tokens: minted, shared by copies, distinct per fit`](../tests/unit/test_dataset.cpp)
 
+### generator-key-only-for-a-counter-draw
+
+sampler.generator is written for a bernoulli model drawn by counter and for nothing else. Every model written before the knob drew with mt19937 and has no key, so a missing key loads as mt19937, a refit under mt19937 writes the bytes that model had, and a model of any other sampler never carries a key its fit did not read, whatever the config stated: under mt19937 every model file is the one the releases before the knob wrote.
+
+- enforced by: [`ModelIo: the generator key is written for a counter draw only`](../tests/unit/test_model_io.cpp)
+
 ### infeasible-node-scores-its-parent
 
 A frontier node whose children would fall under min_child_hess contributes its parent score (zero gain) to a level candidate instead of vetoing it. At real depths some frontier node is always near-empty, so a veto rejected every good deep cut. The device level finder holds the same rule, pinned by its own parity case in test_cuda_grower.cpp.
@@ -259,6 +271,18 @@ The levelwise (oblivious) grower rejects interaction constraints at construction
 The leaf plane's form: the lone fill blocks a child's rows by the full selection's width, so the one-feature fill takes the same blocks and the same merge order, and the sibling it subtracts from ends up as the full fused fill would leave it for that feature.
 
 - enforced by: [`CpuHistogramEngine: the lone totals fill reproduces the lone fill's sums`](../tests/unit/test_populate.cpp)
+
+### mt19937-generator-draws-as-before-the-knob
+
+sampler.generator = "mt19937" is the draw of every release up to 2.13: one std::bernoulli_distribution variate of the booster's stream per candidate, in order, whatever the round. A model fit there refits to the same bytes only while this holds. The positions are libc++'s for seed 42.
+
+- enforced by: [`BernoulliSampler: the mt19937 generator draws as the releases before `](../tests/unit/test_sampler.cpp)
+
+### multi-target-bernoulli-fit-matches-single-target-fits
+
+The philox Bernoulli draw of a round is a function of the seed, the round and the position, so the K trees of a round train on one sample, the one a single-target fit draws in that round, and the bit-for-bit equality above holds with rows sampled too. A draw that read a shared stream, as mt19937 does, would hand each target of a round its own rows and break it.
+
+- enforced by: [`MultiOutputBooster: a K-target Bernoulli fit matches K single-target fits`](../tests/unit/test_multi_output_booster.cpp)
 
 ### multi-target-fit-matches-single-target-fits
 
@@ -379,6 +403,12 @@ A row view narrows which rows a fit visits and leaves the plane alone: view_n_ro
 A warm start's config is the loaded model's in every field the registry holds, except the fit's own: the data, metrics and parallel sections and the booster's n_iters, early_stopping_rounds and log_intervals. The continuation trains through the loaded booster, and predict applies the saved learning rate to every tree, so a field that kept the invocation's value would describe a model that was never fit. The fixture moves every registered field off its default, so a field the registry gains later is held to the same rule without an edit here.
 
 - enforced by: [`reconcile_warm_start: every field outside the fit's own is the model's`](../tests/unit/test_cli_pipeline.cpp)
+
+### warm-start-holds-the-generator-only-where-the-sampler-reads-it
+
+A model file carries sampler.generator only for a sampler that reads it, so a model of any other sampler loads the default whatever its fit stated. The warm start must not hold that against an invocation that restates the fit's own config, or a shared config that pins mt19937 could fit a model and then be refused when it continues it. On a bernoulli model the generator is the model's, and a disagreement is refused like any other.
+
+- enforced by: [`reconcile_warm_start: the generator is the model's only under a sampler `](../tests/unit/test_cli_pipeline.cpp)
 
 ### zero-cover-branches-are-real
 

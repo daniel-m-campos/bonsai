@@ -1,9 +1,12 @@
 #pragma once
 
 #include "bonsai/config/config.hpp"
+#include "bonsai/row_draw.hpp"
 #include "bonsai/types.hpp"
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <random>
 
 namespace bonsai
@@ -18,32 +21,49 @@ namespace bonsai
 // ones for a view. A sampler emits ids out of that list, never positions into
 // it, so grad, hess and the bins stay globally indexed. `out` holds the draw
 // and is at least as long as the candidate list; the return is how much of it
-// was written.
+// was written. `round` is the boosting round the draw is for, counted from
+// the model's first.
 template <typename T>
 concept Sampler =
     std::constructible_from<T, Config const &> &&
     requires(T const &s, floats_out grad, floats_out hess, std::mt19937 &rng,
-             row_index_view candidates, row_index_out out) {
-        { s.sample(grad, hess, rng, candidates, out) } -> std::same_as<size_t>;
+             size_t round, row_index_view candidates, row_index_out out) {
+        { s.sample(grad, hess, rng, round, candidates, out) } -> std::same_as<size_t>;
     };
+
+// A sampler whose round is a RowDraw: an engine that stages rows itself can
+// take the draw in place of the list sample() returns.
+template <typename T>
+concept RowDrawSampler = Sampler<T> && requires(T const &s, size_t round) {
+    { s.draw(round) } -> std::same_as<std::optional<RowDraw>>;
+};
 
 struct AllRowsSampler
 {
     explicit AllRowsSampler(Config const &);
 
     static size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng,
-                         row_index_view candidates, row_index_out out);
+                         size_t round, row_index_view candidates, row_index_out out);
 };
 
+// sampler.generator picks the draw: "philox" is the round's RowDraw and leaves
+// `rng` unread; "mt19937" reads one variate of `rng` per candidate, the draw
+// of every release before the knob
+// (invariants: mt19937-generator-draws-as-before-the-knob).
 struct BernoulliSampler
 {
     explicit BernoulliSampler(Config const &cfg);
 
-    size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng,
+    size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng, size_t round,
                   row_index_view candidates, row_index_out out) const;
 
+    // Empty under mt19937 or a fraction of one.
+    std::optional<RowDraw> draw(size_t round) const;
+
   private:
-    float p_;
+    float    p_;
+    uint32_t seed_;
+    bool     by_counter_;
 };
 
 // Gradient one-side sampling (LightGBM): keep the top_rate fraction of rows
@@ -54,7 +74,7 @@ struct GossSampler
 {
     explicit GossSampler(Config const &cfg);
 
-    size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng,
+    size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng, size_t round,
                   row_index_view candidates, row_index_out out) const;
 
   private:

@@ -2,6 +2,8 @@
 
 #include "bonsai/config/config.hpp"
 #include "bonsai/config/errors.hpp"
+#include "bonsai/parallel.hpp"
+#include "bonsai/row_draw.hpp"
 #include "bonsai/types.hpp"
 
 #include <algorithm>
@@ -9,8 +11,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <optional>
 #include <random>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -20,14 +25,75 @@ namespace bonsai
 AllRowsSampler::AllRowsSampler(Config const & /*cfg*/) {}
 
 size_t AllRowsSampler::sample(floats_out /*grad*/, floats_out /*hess*/,
-                              std::mt19937 & /*rng*/, row_index_view candidates,
-                              row_index_out out)
+                              std::mt19937 & /*rng*/, size_t /*round*/,
+                              row_index_view candidates, row_index_out out)
 {
     std::ranges::copy(candidates, out.begin());
     return candidates.size();
 }
 
-BernoulliSampler::BernoulliSampler(Config const &cfg) : p_(cfg.sampler.subsample)
+namespace
+{
+
+constexpr std::string_view k_philox  = "philox";
+constexpr std::string_view k_mt19937 = "mt19937";
+
+bool draws_by_counter(std::string const &generator)
+{
+    if (generator != k_philox && generator != k_mt19937)
+    {
+        throw ConfigError(
+            "config: [sampler].generator: must be philox or mt19937 (got " + generator +
+            ")");
+    }
+    return generator == k_philox;
+}
+
+constexpr size_t k_draw_chunk = 16384;
+
+size_t keep_chunk(RowDraw const &draw, row_index_view candidates, size_t first,
+                  row_index_out out)
+{
+    size_t const last  = std::min(candidates.size(), first + k_draw_chunk);
+    size_t       write = first;
+    for (size_t position = first; position < last; ++position)
+    {
+        out[write] = candidates[position];
+        write += draw.has(static_cast<uint32_t>(position)) ? 1U : 0U;
+    }
+    return write - first;
+}
+
+size_t close_chunk_gaps(std::span<size_t const> kept, row_index_out out)
+{
+    size_t n_selected = 0;
+    for (size_t chunk = 0; chunk < kept.size(); ++chunk)
+    {
+        size_t const first = chunk * k_draw_chunk;
+        if (n_selected != first)
+        {
+            std::ranges::copy(out.subspan(first, kept[chunk]),
+                              out.begin() + static_cast<std::ptrdiff_t>(n_selected));
+        }
+        n_selected += kept[chunk];
+    }
+    return n_selected;
+}
+
+size_t keep_drawn(RowDraw const &draw, row_index_view candidates, row_index_out out)
+{
+    std::vector<size_t> kept((candidates.size() + k_draw_chunk - 1) / k_draw_chunk);
+    parallel::for_each_index(
+        kept.size(), [&](size_t chunk)
+        { kept[chunk] = keep_chunk(draw, candidates, chunk * k_draw_chunk, out); });
+    return close_chunk_gaps(kept, out);
+}
+
+} // namespace
+
+BernoulliSampler::BernoulliSampler(Config const &cfg)
+    : p_(cfg.sampler.subsample), seed_(cfg.booster_config.random_seed),
+      by_counter_(draws_by_counter(cfg.sampler.generator))
 {
     if (!(p_ > 0.0F) || p_ > 1.0F)
     {
@@ -36,14 +102,27 @@ BernoulliSampler::BernoulliSampler(Config const &cfg) : p_(cfg.sampler.subsample
     }
 }
 
+std::optional<RowDraw> BernoulliSampler::draw(size_t round) const
+{
+    if (!by_counter_ || p_ >= 1.0F)
+    {
+        return std::nullopt;
+    }
+    return RowDraw::of(seed_, round, p_);
+}
+
 size_t BernoulliSampler::sample(floats_out /*grad*/, floats_out /*hess*/,
-                                std::mt19937 &rng, row_index_view candidates,
-                                row_index_out out) const
+                                std::mt19937 &rng, size_t round,
+                                row_index_view candidates, row_index_out out) const
 {
     if (p_ >= 1.0F)
     {
         std::ranges::copy(candidates, out.begin());
         return candidates.size();
+    }
+    if (auto const drawn = draw(round))
+    {
+        return keep_drawn(*drawn, candidates, out);
     }
 
     std::bernoulli_distribution keep(p_);
@@ -147,7 +226,8 @@ void amplify_picked_rows(floats_out grad, floats_out hess, float amplify,
 } // namespace
 
 size_t GossSampler::sample(floats_out grad, floats_out hess, std::mt19937 &rng,
-                           row_index_view candidates, row_index_out out) const
+                           size_t /*round*/, row_index_view candidates,
+                           row_index_out out) const
 {
     size_t const n = candidates.size();
     auto const   top_k =

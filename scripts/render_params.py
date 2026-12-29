@@ -99,6 +99,7 @@ EFFECTS = {
     "sampler.subsample": "bernoulli sampler: fraction of rows drawn per tree. Below 1 adds randomness and speed, trading accuracy for less overfitting.",
     "sampler.top_rate": "goss sampler: fraction of large-gradient rows always kept. Higher retains more of the informative rows goss prioritizes.",
     "sampler.other_rate": "goss sampler: fraction sampled from the remaining small-gradient rows. Higher samples more, nearer full-data accuracy but slower.",
+    "sampler.generator": "bernoulli sampler: `philox` decides each row from a counter of the seed, the round and the row, on every thread or on the device; `mt19937` draws as releases up to 2.13 did, which a model fit there needs to refit to the same bytes.",
     # bin_mapper
     "bin_mapper.max_bin": "Histogram bins per feature. More bins give finer split candidates at higher histogram cost; measured standings use 255 and were insensitive to small changes near it.",
     "bin_mapper.n_samples": "Rows sampled to compute bin edges. More gives more accurate quantiles at higher binning cost; the default already stabilizes edges.",

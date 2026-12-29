@@ -60,6 +60,14 @@ template <> inline constexpr std::string_view name_of<AllRowsSampler>   = "all_r
 template <> inline constexpr std::string_view name_of<BernoulliSampler> = "bernoulli";
 template <> inline constexpr std::string_view name_of<GossSampler>      = "goss";
 
+// True for the name of a RowDrawSampler, the samplers that read
+// sampler.generator.
+constexpr bool has_row_draw(std::string_view sampler_name)
+{
+    static_assert(RowDrawSampler<BernoulliSampler>);
+    return sampler_name == name_of<BernoulliSampler>;
+}
+
 template <typename T>
     requires(!name_of<T>.empty())
 struct impl_name<T>

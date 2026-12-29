@@ -56,6 +56,7 @@ Row subsampling, active only for the `bernoulli` and `goss` samplers.
 
 | parameter | type | default | effect |
 |---|---|---|---|
+| [`generator`](#sampler.generator){ #sampler.generator .bz-param } | string | `"philox"` | bernoulli sampler: `philox` decides each row from a counter of the seed, the round and the row, on every thread or on the device; `mt19937` draws as releases up to 2.13 did, which a model fit there needs to refit to the same bytes. |
 | [`other_rate`](#sampler.other_rate){ #sampler.other_rate .bz-param } | float | `0.1` | goss sampler: fraction sampled from the remaining small-gradient rows. Higher samples more, nearer full-data accuracy but slower. |
 | [`subsample`](#sampler.subsample){ #sampler.subsample .bz-param } | float | `1.0` | bernoulli sampler: fraction of rows drawn per tree. Below 1 adds randomness and speed, trading accuracy for less overfitting. |
 | [`top_rate`](#sampler.top_rate){ #sampler.top_rate .bz-param } | float | `0.2` | goss sampler: fraction of large-gradient rows always kept. Higher retains more of the informative rows goss prioritizes. |
