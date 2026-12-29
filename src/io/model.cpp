@@ -488,9 +488,10 @@ void write_file(std::string const &path, std::span<uint8_t const> bytes)
     }
 }
 
-constexpr std::string_view k_sampler                   = "sampler";
-constexpr std::string_view k_generator                 = "generator";
-constexpr std::string_view k_generator_before_the_knob = "mt19937";
+constexpr std::string_view k_sampler   = "sampler";
+constexpr std::string_view k_generator = "generator";
+constexpr std::string_view k_generator_before_the_knob =
+    BernoulliSampler::k_stream_generator;
 
 json config_to_json(Config const &cfg)
 {

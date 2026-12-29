@@ -557,9 +557,9 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     {
         if constexpr (RowDrawSampler<sampler_type>)
         {
+            bool const host_forced = std::getenv("BONSAI_HOST_SAMPLE") != nullptr;
             if (auto const draw = sampler_.draw(n_iters());
-                draw && train.row_view().is_identity() &&
-                std::getenv("BONSAI_HOST_SAMPLE") == nullptr)
+                draw && !host_forced && train.row_view().is_identity())
             {
                 return RowSelection::of(*draw);
             }

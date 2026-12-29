@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <string_view>
 
 namespace bonsai
 {
@@ -52,6 +53,9 @@ struct AllRowsSampler
 // (invariants: mt19937-generator-draws-as-before-the-knob).
 struct BernoulliSampler
 {
+    static constexpr std::string_view k_counter_generator = "philox";
+    static constexpr std::string_view k_stream_generator  = "mt19937";
+
     explicit BernoulliSampler(Config const &cfg);
 
     size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng, size_t round,

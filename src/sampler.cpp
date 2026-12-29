@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <numeric>
 #include <optional>
 #include <random>
@@ -35,18 +36,17 @@ size_t AllRowsSampler::sample(floats_out /*grad*/, floats_out /*hess*/,
 namespace
 {
 
-constexpr std::string_view k_philox  = "philox";
-constexpr std::string_view k_mt19937 = "mt19937";
-
 bool draws_by_counter(std::string const &generator)
 {
-    if (generator != k_philox && generator != k_mt19937)
+    if (generator != BernoulliSampler::k_counter_generator &&
+        generator != BernoulliSampler::k_stream_generator)
     {
         throw ConfigError(
-            "config: [sampler].generator: must be philox or mt19937 (got " + generator +
-            ")");
+            std::format("config: [sampler].generator: must be {} or {} (got {})",
+                        BernoulliSampler::k_counter_generator,
+                        BernoulliSampler::k_stream_generator, generator));
     }
-    return generator == k_philox;
+    return generator == BernoulliSampler::k_counter_generator;
 }
 
 constexpr size_t k_draw_chunk = 16384;
