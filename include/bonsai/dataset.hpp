@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -101,6 +102,19 @@ class Dataset
     // one dataset rather than k, and "a view copies nothing, not even its
     // labels" pins it by pointer identity.
     Dataset with_rows(RowView rows) const;
+
+    // The same bins and rows under other labels: `labels` is this dataset's
+    // rows in its own order, view_n_rows x n_targets row-major, at any width.
+    // `weights` unset keeps the weights; set, it replaces them, and empty
+    // means uniform. The store is shared, so T targets cost one plane, and
+    // the result mints a LabelsId and a FitId, so no cache serves it the
+    // labels it replaced. On a view the block is laid over the plane with
+    // zeros on the rows left out, and a row named twice must be given one
+    // value or the call throws std::invalid_argument. Pinned by "Dataset:
+    // other labels share the bin store" and "Dataset: other labels on a view
+    // land on the view's rows".
+    Dataset with_labels(floats_view                labels,
+                        std::optional<floats_view> weights = std::nullopt) const;
 
     // The same rows under the features `keep` names, in the order it names
     // them and renumbered densely from zero. A rewrite, not a view: the result

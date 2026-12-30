@@ -316,6 +316,27 @@ void require_usable_weights(VectorArg const &w, std::string_view name,
                  [](float v) { return std::isfinite(v) && v >= 0.0F; });
 }
 
+void require_one_per_row(VectorArg const &y, std::optional<VectorArg> const &w,
+                         size_t n_rows, std::string_view weight_name,
+                         std::string_view where)
+{
+    if (y.rows() != n_rows)
+    {
+        throw std::invalid_argument(
+            std::format("{}len(y) must equal the row count", where));
+    }
+    if (w && w->rows() != n_rows)
+    {
+        throw std::invalid_argument(
+            std::format("{}len({}) must equal the row count", where, weight_name));
+    }
+    require_finite_labels(y, where);
+    if (w)
+    {
+        require_usable_weights(*w, weight_name, where);
+    }
+}
+
 struct Inputs
 {
     MatrixArg                xarg;
@@ -334,21 +355,7 @@ Inputs resolve_inputs(nb::handle X, nb::handle y, nb::handle weight, uint32_t de
     {
         in.warg = resolve_vector(weight, device_id, weight_name);
     }
-    if (in.yarg.rows() != in.xarg.n_rows)
-    {
-        throw std::invalid_argument(
-            std::format("{}len(y) must equal the row count", where));
-    }
-    if (in.warg && in.warg->rows() != in.xarg.n_rows)
-    {
-        throw std::invalid_argument(
-            std::format("{}len({}) must equal the row count", where, weight_name));
-    }
-    require_finite_labels(in.yarg, where);
-    if (in.warg)
-    {
-        require_usable_weights(*in.warg, weight_name, where);
-    }
+    require_one_per_row(in.yarg, in.warg, in.xarg.n_rows, weight_name, where);
     return in;
 }
 
@@ -824,8 +831,27 @@ class Dataset
             }
         }
         nb::object base = is_view() ? base_ : nb::borrow(self);
-        return {root(), bonsai::RowView::encode(ids, bins().plane_n_rows()),
+        return {*this, bonsai::RowView::encode(ids, bins().plane_n_rows()),
                 std::move(base)};
+    }
+
+    Dataset with_labels(nb::handle y, nb::handle weight) const
+    {
+        uint32_t const dev_id = device_id_.value_or(bonsai::ParallelConfig{}.device_id);
+        bool const     keeps_weights  = nb::isinstance<nb::ellipsis>(weight);
+        VectorArg const          yarg = resolve_targets(y, dev_id);
+        std::optional<VectorArg> warg;
+        if (!keeps_weights && !weight.is_none())
+        {
+            warg = resolve_vector(weight, dev_id, "weight");
+        }
+        require_one_per_row(yarg, warg, n_rows(), "weight", "Dataset.with_labels: ");
+        std::optional<bonsai::floats_view> weights;
+        if (!keeps_weights)
+        {
+            weights = warg ? warg->view() : bonsai::floats_view{};
+        }
+        return relabeled(bins().with_labels(yarg.view(), weights));
     }
 
     Dataset reorder(nb::handle self, nb::handle rows) const
@@ -924,11 +950,6 @@ class Dataset
         return train_data().dataset;
     }
 
-    Dataset const &root() const
-    {
-        return is_view() ? nb::cast<Dataset const &>(base_) : *this;
-    }
-
     [[noreturn]] void refuse_view(char const *method, char const *because) const
     {
         throw std::invalid_argument(
@@ -957,6 +978,26 @@ class Dataset
     }
 
   private:
+    Dataset relabeled(bonsai::Dataset bins) const
+    {
+        bonsai::cli::LabeledData data{.dataset  = std::move(bins),
+                                      .features = train_data().features,
+                                      .labels   = {}};
+        data.labels.assign(data.dataset.labels().begin(), data.dataset.labels().end());
+        Dataset out = *this;
+        if (is_view())
+        {
+            out.view_train_ =
+                std::make_shared<bonsai::cli::LabeledData>(std::move(data));
+            return out;
+        }
+        out.loaded_ = std::make_shared<bonsai::cli::LoadedTrainValidation>(
+            bonsai::cli::LoadedTrainValidation{.mappers    = loaded_->mappers,
+                                               .train      = std::move(data),
+                                               .validation = std::nullopt});
+        return out;
+    }
+
     std::optional<array_2d>
     gathered_matrix(std::span<bonsai::feature_id_t const> columns) const
     {
@@ -2506,6 +2547,45 @@ NB_MODULE(_bonsai, m)
             "-------\n"
             "Dataset\n"
             "    A Dataset that owns its own plane; its ``base`` is None.")
+        .def(
+            "with_labels", [](Dataset const &self, nb::handle y, nb::handle weight)
+            { return self.with_labels(y, weight); }, nb::arg("y"),
+            nb::arg("weight").none() = nb::ellipsis(),
+            nb::sig("def with_labels(self, y: object, "
+                    "weight: object | None = ...) -> Dataset"),
+            "The same binned features under other labels, and other weights "
+            "when given.\n"
+            "\n"
+            "Nothing is binned or copied: the result shares this Dataset's "
+            "plane, cut points and feature names and keeps them alive, on the "
+            "host or the device, so several targets or weightings over one "
+            "matrix hold one plane. A fit on it is the fit ``Dataset(X, y, "
+            "weight=w, reference=self)`` gives, and it composes with ``subset`` "
+            "and ``reorder`` in either order::\n"
+            "\n"
+            "    other = base.with_labels(y_b)                # weights kept\n"
+            "    plain = base.with_labels(y_b, weight=None)   # unweighted\n"
+            "    fold = base.with_labels(y_c, weight=w_c).subset(rows=rows)\n"
+            "\n"
+            "Parameters\n"
+            "----------\n"
+            "y : float32 array, shape (n_rows,) or (n_rows, n_targets)\n"
+            "    Labels in this Dataset's row order, a view's own order on a "
+            "view, under the constructor's rules. The target count may change.\n"
+            "weight : float32 array, shape (n_rows,), or None, optional\n"
+            "    Left out, this Dataset's weights are kept. An array replaces "
+            "them under the constructor's rules; ``None`` clears them.\n"
+            "\n"
+            "Returns\n"
+            "-------\n"
+            "Dataset\n"
+            "    Over the same rows, with the same ``base``.\n"
+            "\n"
+            "Raises\n"
+            "------\n"
+            "ValueError\n"
+            "    As the constructor raises, or when a view selects a row twice "
+            "and is given two values for it.")
         .def("__repr__", &dataset_repr);
 
     m.def("train", &train_dataset, nb::arg("params").none(), nb::arg("dataset"),

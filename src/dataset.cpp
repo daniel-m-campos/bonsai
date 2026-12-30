@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -19,6 +21,7 @@
 #include "bonsai/detail/column_batch.hpp"
 #include "bonsai/detail/perf.hpp"
 #include "bonsai/parallel.hpp"
+#include "bonsai/row_view.hpp"
 #include "bonsai/types.hpp"
 
 namespace bonsai
@@ -44,6 +47,34 @@ size_t label_width(size_t n_labels, size_t n_rows)
                                     " rows; the label block is rows x targets");
     }
     return n_labels / n_rows;
+}
+
+std::vector<float> laid_over_plane(RowView const &rows, floats_view values,
+                                   size_t width, std::string_view what)
+{
+    if (rows.is_identity())
+    {
+        return {values.begin(), values.end()};
+    }
+    RowIndex const     index{rows};
+    std::vector<float> plane(rows.parent_rows() * width);
+    std::vector<bool>  placed(rows.parent_rows(), false);
+    for (size_t k = 0; k < index.size(); ++k)
+    {
+        auto const given = values.subspan(k * width, width);
+        auto const home  = std::span{plane}.subspan(index[k] * width, width);
+        if (placed[index[k]] && !std::ranges::equal(given, home))
+        {
+            throw std::invalid_argument(
+                "Dataset::with_labels: the view names row " + std::to_string(index[k]) +
+                " more than once and the " + std::string(what) +
+                " given for it differ; a plane row holds one value, so give "
+                "every position of a repeated row the same one");
+        }
+        std::ranges::copy(given, home.begin());
+        placed[index[k]] = true;
+    }
+    return plane;
 }
 } // namespace
 
@@ -260,6 +291,36 @@ Dataset Dataset::with_rows(RowView rows) const
     view.rows_   = std::move(rows);
     view.id_     = mint_fit_id();
     return view;
+}
+
+Dataset Dataset::with_labels(floats_view                labels,
+                             std::optional<floats_view> weights) const
+{
+    size_t const n = view_n_rows();
+    if (n == 0 || labels.empty() || labels.size() % n != 0)
+    {
+        throw std::invalid_argument(
+            "Dataset::with_labels: " + std::to_string(labels.size()) + " labels for " +
+            std::to_string(n) +
+            " rows; the label block is rows x targets, in this dataset's row order");
+    }
+    if (weights && !weights->empty() && weights->size() != n)
+    {
+        throw std::invalid_argument(
+            "Dataset::with_labels: " + std::to_string(weights->size()) +
+            " weights for " + std::to_string(n) + " rows; one weight per row");
+    }
+    size_t const n_targets = labels.size() / n;
+    Dataset      relabeled = *this;
+    relabeled.id_          = mint_fit_id();
+    relabeled.meta_        = std::make_shared<Meta const>(Meta{
+               .labels    = laid_over_plane(rows_, labels, n_targets, "labels"),
+               .weights   = !weights           ? meta_->weights
+                            : weights->empty() ? std::vector<float>{}
+                                               : laid_over_plane(rows_, *weights, 1, "weights"),
+               .n_targets = n_targets,
+               .id        = mint_labels_id()});
+    return relabeled;
 }
 
 size_t Dataset::plane_n_rows() const
