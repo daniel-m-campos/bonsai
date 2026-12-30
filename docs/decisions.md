@@ -3417,3 +3417,68 @@ On the host plane, an M2 at 4 threads, levelwise, 3.66M x 8, 20 rounds: `sample`
 **Not covered.** An x86 host and a discrete GPU, on either plane: nothing here is timed on one, and the report's shape (254 features, 880 trees) is not reproduced. GOSS still ranks gradients and draws its remainder from the mt19937 stream on the host, and a GOSS fit is not resident. A resident fit over a view draws on the host and uploads its list. Feature sampling is untouched (decision 168).
 
 **Reopener.** A profile at the reported shape whose `sample` bucket is not near zero, or whose `grow` rose by more than `root_stage` fell. A resident fit over a view whose host list and upload show in a profile, which would ask for the draw over a device row map. A statistical defect of Philox2x32-10 on these counters, which the knob can answer with a third name.
+
+## 187. Minimal variance sampling is a fourth row sampler (adopted)
+
+**Decision.** `dispatch.sampler_name = mvs` is Minimal Variance Sampling (Ibragimov and Gusev, NeurIPS 2019), the default bootstrap of CatBoost on the CPU. A row scores `sqrt(grad^2 + mvs_reg * hess^2)`. Each run of 16,384 candidates takes the threshold at which the probabilities `min(1, score / threshold)` sum to `sampler.subsample` times the run's length. A row is kept when the round's counter draw (decision 186) at its own probability has its position, and a kept row's gradient and hessian are divided by that probability. `sampler.mvs_reg` is the one new knob: at least 0, or -1 (the default) to derive it each round as `(sum |grad| / sum hess)^2` over the candidates. `bonsai.interop` translates CatBoost's `bootstrap_type="MVS"`, `subsample` and `mvs_reg` in both directions.
+
+**Why.** The request came with the Bernoulli report of decision 186: a production fit samples rows on a CUDA grower, and CatBoost's default sampler was the one bonsai could not name, so `bonsai.interop` refused every CatBoost config that stated it. The admission gate ran first, at no cost to the core, on CatBoost 1.2.10's own toggle.
+
+**The probe.** CatBoost, depth 6, 300 trees, learning rate 0.08, `l2_leaf_reg` 3, `random_strength` 0, ten seeds per arm, held-out RMSE as mean and standard deviation over the seeds. The kill criterion was written before the run: MVS goes ahead only if it beats Bernoulli at the same subsample by more than the seed spread, or lowers the spread of a prediction across seeds.
+
+| CatBoost arm | California Housing (16,512 train, 4,128 held out) | Year Prediction MSD (463,715 train, 51,630 held out) |
+|---|---|---|
+| `No` | 0.4714 ± 0.0000 | 9.0690 ± 0.0015 |
+| `Bernoulli` 0.8 | 0.4737 ± 0.0009 | 9.0700 ± 0.0029 |
+| `MVS` 0.8 | **0.4712 ± 0.0017** | 9.0701 ± 0.0029 |
+| `Bernoulli` 0.5 | 0.4802 ± 0.0010 | 9.0796 ± 0.0029 |
+| `MVS` 0.5 | **0.4732 ± 0.0012** | **9.0703 ± 0.0018** |
+
+MVS beats Bernoulli in three of the four cells, by 4.1, 14.6 and 8.5 Welch standard errors, and ties in the fourth (0.1). The standard deviation of a held-out prediction across seeds is lower under MVS in all four (0.0387 against 0.0417 and 0.0426 against 0.0449 on California, 0.371 against 0.391 and 0.388 against 0.414 on Year Prediction MSD). The criterion is met.
+
+**Measured in bonsai.** The same two sets, host levelwise, depth 6, 300 trees, learning rate 0.08, `lambda_l2` 3, ten seeds per arm. All rows is one deterministic fit.
+
+| bonsai arm | California Housing RMSE | spread across seeds | Year Prediction MSD RMSE | spread across seeds |
+|---|---|---|---|---|
+| `all_rows` | 0.4698 | 0 | 9.0706 | 0 |
+| `bernoulli` 0.8 | 0.4700 ± 0.0017 | 0.0435 | **9.0652 ± 0.0021** | 0.401 |
+| `mvs` 0.8 | **0.4696 ± 0.0008** | **0.0385** | 9.0665 ± 0.0027 | **0.367** |
+| `bernoulli` 0.5 | 0.4729 ± 0.0013 | 0.0533 | 9.0657 ± 0.0021 | 0.459 |
+| `mvs` 0.5 | **0.4683 ± 0.0006** | **0.0455** | **9.0648 ± 0.0031** | **0.406** |
+
+"Spread across seeds" is the standard deviation of one held-out prediction over the ten seeds, averaged over the held-out rows. On California at 0.5 MVS is 0.0046 below Bernoulli, 9.9 Welch standard errors, and below the all-rows fit. The other three cells are inside the seed spread (0.6, 1.2 and 0.7 standard errors, the middle one in Bernoulli's favor). The spread of a prediction is 8% to 15% lower under MVS in every cell, and the mean correlation between two seeds' predictions rises with it (0.9965 to 0.9976 on California at 0.5, 0.9927 to 0.9944 on Year Prediction MSD at 0.5). Against CatBoost's MVS, bonsai's is lower by 0.0016 and 0.0049 on California and by 0.0036 and 0.0055 on Year Prediction MSD, where the two libraries' all-rows fits differ by 0.0016 in each direction: the same result within a few seed standard deviations, not the same model. `mvs_reg = 0` read 0.4688 and 0.4670 on California and 9.0659 and 9.0645 on Year Prediction MSD: below the derived value in all four cells, by 3.4 standard errors on California at 0.5 and inside the seed spread in the other three. The default stays the derived value all the same. It is what an unset `mvs_reg` means in CatBoost, and it bounds the weight a kept row's hessian can take (at most the threshold over the square root of `mvs_reg`), where at 0 a row with a small gradient can carry a hessian many times its own. The knob is there for a set on which 0 wins.
+
+**What the sampler settles.**
+
+- *Row weights.* The sampler reads the gradient and hessian after the booster has multiplied both by the row's weight, so a heavier row scores higher, and the inverse probability multiplies on top of the weight.
+- *The hessian and L2.* The score weights `mvs_reg` by `hess^2`, as the paper does. CatBoost adds `mvs_reg` alone, which is the same thing on an unweighted loss with a unit hessian. A leaf's `lambda_l2` is added to an estimate of the full hessian sum, where under Bernoulli it is added to a sum that shrank with the sample.
+- *The derived `mvs_reg`.* `(sum |grad| / sum hess)^2` is the square of the size a leaf value would have if no gradients canceled, which is what the paper's adaptive variant and CatBoost's first round use. CatBoost reads the previous tree's leaf values from the second round on. A sampler here holds no state between rounds, so every round reads its own gradients, and a resumed fit draws what an uninterrupted fit drew.
+- *Leaf values.* A leaf is fit on the weighted sample, as under every sampler here, and the three objectives that renew a leaf from its residuals renew it over all rows. CatBoost's documentation describes its bootstrap as acting on the choice of split.
+- *The threshold.* Per run of 16,384 candidates, where CatBoost uses blocks of 8,192. The run is the chunk the Bernoulli draw already walks, so each thread owns its runs, the expected kept count of every run is exact, and the kept rows do not depend on the thread count. Within a run the scores are sorted by three counting passes over their bits and walked upward.
+- *The draw.* The Philox counter draw of decision 186 with the row's probability in place of the fraction. With equal scores MVS keeps exactly the rows Bernoulli keeps. `sampler.generator` is not read: there is no earlier MVS model for `mt19937` to reproduce.
+- *Monotone constraints and shrinkage.* Unchanged. Both read the sums the grower computes, and the weights are in those sums.
+- *Multi-target and multiclass.* Each tree draws by its own target's gradients against the round's shared counter, so a K-target MVS fit equals its K single-target fits bit for bit (`multi-target-mvs-fit-matches-single-target-fits`).
+- *Views.* A repeated candidate is scaled once, by the mean inverse probability of its kept copies, which gives the view the kept mass of its materialized copy.
+
+**Cost.** One sampler type, which takes the dispatch product from 126 to 168 boosters. One knob, written to a model file only when stated, so no file written without it changes and no format version moves. About 270 lines in `src/sampler.cpp`. Under `sampler.generator = "mt19937"` 0 of 128 fits against the 2.13.0 wheel differ, the Bernoulli fits under `philox` keep the bytes of decision 186, and the three host hashes and the three Jetson device hashes hold.
+
+**Timing.** M2, host levelwise, 3.66M x 8, 20 rounds, weighted MSE, subsample 0.8, four threads, `sample` bucket of `BONSAI_FIT_PROFILE`: 0.01 s with all rows, 0.10 s under Bernoulli, 0.24 s under MVS and 2.27 s under GOSS, beside a `grow` of 0.83 to 0.97 s.
+
+On a CUDA grower the round is not resident, because the sampler reads gradients. Jetson Orin Nano, 3.66M x 16, 40 rounds, the same weighted fit, `cuda_levelwise`, the fastest of three interleaved passes:
+
+| sampler | `objective` | `sample` | `grow` | fit |
+|---|---|---|---|---|
+| `all_rows` | 0.00 s | 0.01 s | 1.59 s | 1.65 s |
+| `bernoulli` (drawn on the device) | 0.00 s | 0.00 s | **1.38 s** | **1.43 s** |
+| `mvs` | 0.31 s | 1.33 s | 3.97 s | 5.71 s |
+| `goss` | 0.33 s | 9.53 s | 5.58 s | 15.55 s |
+
+An MVS fit there is four times the Bernoulli fit. The host computes the objective and the draw, and `grow` rises by 2.6 s with the upload of gradients and rows and the download of leaf values each round. `cuda_depthwise` reads 6.27 s against 1.50 s, and the Jetson's host levelwise grower 8.56 s against 7.64 s. Every arm gave the same model bytes in its three passes. The Jetson's GPU clock follows load, so these totals are not evidence for another device, but the order is: on a CUDA grower MVS is priced like a host round, not like the device draw.
+
+**Rejected.** A device-resident MVS in this change: the device would have to take a threshold per run, weigh the gradients before it fixes their fixed-point scale, and sum hessians where a unit-hessian fit counts rows, and its draw could not be checked against a host twin the way the Bernoulli draw is, since a resident fit has no host gradients. The table above prices what it would recover. Leaf values over all rows, as CatBoost does: a change to every grower for a sampler. One threshold over all candidates: a selection over every row on one thread, and a kept count that is exact only in total. A comparison sort of each run: 27 ms a round at 3.66M rows on four M2 cores against 12 ms for the counting passes, with the same kept rows in 36 of 36 fits. CatBoost's block of 8,192: its generator differs, so no block size makes the two libraries keep the same rows.
+
+**Vocabulary.** `mvs` enters the public names as the published name of the method. Its nearest neighbor is `goss`: GOSS keeps one group whole and amplifies a uniform draw from the rest by one factor, MVS gives every row its own probability and weight. The measurement is the bonsai table above, where the uniform draw loses at a subsample of 0.5 on California Housing.
+
+**Not covered.** An x86 host and a discrete GPU: nothing here is timed on one. A classification set. Timings at 1M and 4M rows by 250 and 2,000 features, which the request asks for and which need a rented host. CatBoost on its GPU, whose default bootstrap is Bayesian and where `mvs_reg` is not supported.
+
+**Reopener.** A fit that needs MVS on a CUDA grower at production size: the table above is the price of the host round, and it is the case for scoring, thresholding and drawing on the device. A set on which MVS loses to Bernoulli at the same subsample by more than the seed spread, which would put the default `mvs_reg` or the threshold run in question.
