@@ -7,7 +7,7 @@
     "date": "2026-12-30",
     "plane": "gpu",
     "refreshed_for": "2.14.0",
-    "as_of_decision": 170,
+    "as_of_decision": 188,
     "companion": "parity-2026-12.jsonl",
     "hash_set": "5c04fb4a103dd325",
     "refs": {
@@ -54,7 +54,7 @@
     "date": "2026-12-30",
     "plane": "cpu",
     "refreshed_for": "2.14.0",
-    "as_of_decision": 183,
+    "as_of_decision": 188,
     "hash_set": "1bb0c42bc3ba5696",
     "refs": {
       "xgboost": "3.3.0",
