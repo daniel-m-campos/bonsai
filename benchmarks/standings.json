@@ -1,113 +1,77 @@
 {
   "_": "The standings registry, v2 (results-lifecycle policy, decision 92; scenario redesign, decision 103). One entry per published perf/quality axis: the current-standings file (null until the axis has been measured), the single sha its rows were measured at, the release it was refreshed for, and `plane` (cpu or gpu), the source set whose digest decides whether the axis is still current. Every axis also carries hash_set (its plane's digest at refresh time) and refs (reference-library versions measured against), which let scripts/check_standings.py's release gate skip a refresh when neither has moved, and let `--stale` tell the refresh driver which axes a session must actually measure. Gates: scripts/check_standings.py; supersession is in place, git history is the archive.",
   "gpu-tall": {
-    "file": "gpu-tall-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
+    "file": "gpu-tall-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-10",
+    "date": "2026-12-30",
     "plane": "gpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 170,
-    "companion": "parity-2026-11.jsonl",
-    "hash_set": "e88fd8c6a0c12853",
+    "companion": "parity-2026-12.jsonl",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
     },
-    "ab": "ab-gpu-2.11.0.jsonl",
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
-    }
+    "ab": "ab-gpu-2.14.0.jsonl"
   },
   "gpu-wide": {
-    "file": "gpu-wide-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
+    "file": "gpu-wide-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-10",
+    "date": "2026-12-30",
     "plane": "gpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "e88fd8c6a0c12853",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
     }
   },
   "gpu-extreme": {
-    "file": "gpu-extreme-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
+    "file": "gpu-extreme-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-10",
+    "date": "2026-12-30",
     "plane": "gpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "e88fd8c6a0c12853",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
     }
   },
   "cpu-tall": {
     "file": "cpu-tall-2026-12.jsonl",
-    "sha": "5298f8f5ea0a006582a95cb33b528b89ab170686",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-12-20",
+    "date": "2026-12-30",
     "plane": "cpu",
-    "refreshed_for": "2.13.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 183,
-    "hash_set": "1e1477f6bff4828f",
+    "hash_set": "1bb0c42bc3ba5696",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
     },
-    "ab": "ab-cpu-2.11.0.jsonl"
+    "ab": "ab-cpu-2.14.0.jsonl"
   },
   "cpu-wide": {
     "file": "cpu-wide-2026-12.jsonl",
-    "sha": "5298f8f5ea0a006582a95cb33b528b89ab170686",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-12-20",
+    "date": "2026-12-30",
     "plane": "cpu",
-    "refreshed_for": "2.13.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "1e1477f6bff4828f",
+    "hash_set": "1bb0c42bc3ba5696",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -115,110 +79,63 @@
     }
   },
   "gpu-early-stop": {
-    "file": "gpu-early-stop-2026-11.jsonl",
-    "sha": "14a888e0e8c25353a547b0d8c0c0f7deddf2fefa",
+    "file": "gpu-early-stop-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-16",
+    "date": "2026-12-30",
     "plane": "gpu",
-    "refreshed_for": "2.12.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "e88fd8c6a0c12853",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "14a888e0e8c25353a547b0d8c0c0f7deddf2fefa",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
     }
   },
   "quality-grinsztajn": {
-    "file": "quality-grinsztajn-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-    "host": "7d4653597847",
-    "date": "2026-11-10",
-    "refreshed_for": "2.11.0",
+    "file": "quality-grinsztajn-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+    "host": "3d085b3a4ab6",
+    "date": "2026-12-30",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 92,
     "sha_partial": true,
-    "hash_set": "e88fd8c6a0c12853",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate; this axis reports the quality of the models and neither change moves one: the host model hashes are equal at 8a00306a and 5298f8f5 on all three growers on an M2, the x86-64 Linux and arm64 macOS hash jobs read both pull requests equal to main, and 21 models across seven objectives are byte-equal",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "depthwise",
-        "before": "f798c1010c459ccc",
-        "after": "f798c1010c459ccc"
-      }
     }
   },
   "quality-grinsztajn-gpu": {
-    "file": "quality-grinsztajn-gpu-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-    "host": "7d4653597847",
-    "date": "2026-11-10",
+    "file": "quality-grinsztajn-gpu-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+    "host": "3d085b3a4ab6",
+    "date": "2026-12-30",
     "plane": "gpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 129,
-    "hash_set": "e88fd8c6a0c12853",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
     }
   },
   "quality-grinsztajn-leaf-capped-gpu": {
-    "file": "quality-grinsztajn-leaf-capped-gpu-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-    "host": "7d4653597847",
-    "date": "2026-11-10",
+    "file": "quality-grinsztajn-leaf-capped-gpu-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+    "host": "3d085b3a4ab6",
+    "date": "2026-12-30",
     "plane": "gpu",
     "as_of_decision": 130,
-    "refreshed_for": "2.11.0",
-    "hash_set": "e88fd8c6a0c12853",
+    "refreshed_for": "2.14.0",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
     }
   },
   "code": {
@@ -231,30 +148,18 @@
     "sha_partial": true
   },
   "gpu-shap": {
-    "file": "gpu-shap-2026-11.jsonl",
-    "sha": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
+    "file": "gpu-shap-2026-12.jsonl",
+    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
     "host": "pod-NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
-    "date": "2026-11-10",
+    "date": "2026-12-30",
     "plane": "gpu",
-    "refreshed_for": "2.11.0",
+    "refreshed_for": "2.14.0",
     "as_of_decision": 108,
-    "hash_set": "e88fd8c6a0c12853",
+    "hash_set": "5c04fb4a103dd325",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
-    },
-    "carried_forward": {
-      "measured_at": "b2aaed6c56ca40822d61437a3b0a1f5a45d6c83b",
-      "stamped_at": "5298f8f5",
-      "reason": "the two changes since 2.12.2 score an oblivious level on its projected leaf table when a monotone constraint is set and add model shrinkage behind booster.model_shrink_rate, which defaults to 0; no cell of this axis sets a constraint or a rate, and such a device fit launches the level find kernel it launched before with the same arguments, takes no shrink step, and predicts and explains a model with no shrink record at a scale of exactly one; a device fit is byte-identical at 8a00306a and at the tree of 5298f8f5 on all three device growers, three runs each",
-      "evidence": {
-        "kind": "model-hash",
-        "grower": "cuda_depthwise",
-        "before": "e1a5391a7beea349",
-        "after": "e1a5391a7beea349",
-        "host": "Jetson Orin Nano, one CUDA build per tree"
-      }
     }
   }
 }
