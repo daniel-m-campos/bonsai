@@ -89,7 +89,8 @@ Config config_for(std::string_view objective, std::string_view grower,
     cfg.dispatch.objective_name      = std::string{objective};
     cfg.dispatch.grower_name         = std::string{grower};
     cfg.dispatch.sampler_name        = std::string{sampler};
-    cfg.sampler.subsample            = sampler == "bernoulli" ? k_kept_fraction : 1.0F;
+    bool const reads_subsample       = sampler == "bernoulli" || sampler == "mvs";
+    cfg.sampler.subsample            = reads_subsample ? k_kept_fraction : 1.0F;
     cfg.objective.n_targets          = n_targets;
     cfg.tree_config.max_depth        = 3;
     cfg.tree_config.max_leaves       = 8;
@@ -212,6 +213,31 @@ TEST_CASE("MultiOutputBooster: a K-target Bernoulli fit matches K single-target 
     auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber");
     CAPTURE(grower, objective);
     require_matches_single_fits(grower, objective, false, "bernoulli");
+}
+
+// INVARIANT: multi-target-mvs-fit-matches-single-target-fits
+// An MVS draw reads the tree's own gradients and the round's counter draw, so
+// tree k of a K-target round keeps the rows, at the weights, that a
+// single-target fit on column k keeps in that round.
+TEST_CASE("MultiOutputBooster: a K-target MVS fit matches K single-target fits",
+          "[booster][multi_target][mvs][fit]")
+{
+    auto const grower =
+        GENERATE(as<std::string_view>{}, "depthwise", "levelwise", "leafwise");
+    auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber");
+    CAPTURE(grower, objective);
+    require_matches_single_fits(grower, objective, false, "mvs");
+}
+
+TEST_CASE("MultiOutputBooster: a K-target MVS fit on a device grower matches K fits",
+          "[cuda][booster][multi_target][mvs][fit]")
+{
+    test::skip_without_cuda("no usable CUDA device");
+    auto const grower    = GENERATE(as<std::string_view>{}, "cuda_depthwise",
+                                    "cuda_levelwise", "cuda_leafwise");
+    auto const objective = GENERATE(as<std::string_view>{}, "mse", "huber");
+    CAPTURE(grower, objective);
+    require_matches_single_fits(grower, objective, false, "mvs");
 }
 
 TEST_CASE(

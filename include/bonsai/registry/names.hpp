@@ -59,6 +59,7 @@ inline constexpr std::string_view name_of<CudaLeafwiseGrower> = "cuda_leafwise";
 template <> inline constexpr std::string_view name_of<AllRowsSampler>   = "all_rows";
 template <> inline constexpr std::string_view name_of<BernoulliSampler> = "bernoulli";
 template <> inline constexpr std::string_view name_of<GossSampler>      = "goss";
+template <> inline constexpr std::string_view name_of<MvsSampler>       = "mvs";
 
 // True for the name of a RowDrawSampler, the samplers that read
 // sampler.generator.

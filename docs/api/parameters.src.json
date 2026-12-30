@@ -48,6 +48,7 @@
   },
   "sampler": {
     "generator": "philox",
+    "mvs_reg": -1.0,
     "other_rate": 0.1,
     "subsample": 1.0,
     "top_rate": 0.2

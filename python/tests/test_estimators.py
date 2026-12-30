@@ -30,6 +30,25 @@ def _fit_data(cls):
     return Xtr[:600], ytr[:600]
 
 
+def test_mvs_sampler_fits_one_model_per_seed():
+    """The mvs sampler decides each row from a counter of the seed, so a seed
+    gives one model on every fit, another seed gives another, and half the
+    rows still reach the all-rows accuracy bar."""
+    Xtr, ytr = load_csv(TRAIN_CSV)
+    Xte, yte = load_csv(TEST_CSV)
+
+    def fit(seed):
+        return bonsai.BonsaiRegressor(
+            **CH_PARAMS, sampler="mvs", subsample=0.5, random_seed=seed
+        ).fit(Xtr, ytr)
+
+    first, again, other = fit(7), fit(7), fit(8)
+    assert pickle.dumps(first) == pickle.dumps(again)
+    assert pickle.dumps(first) != pickle.dumps(other)
+    rmse = float(np.sqrt(np.mean((first.predict(Xte) - yte) ** 2)))
+    assert rmse < 0.50, rmse
+
+
 def test_fit_predict_rmse():
     Xtr, ytr = load_csv(TRAIN_CSV)
     Xte, yte = load_csv(TEST_CSV)

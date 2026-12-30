@@ -410,6 +410,19 @@ def test_subsample_draws_within_the_view():
     assert _model_bytes(pairs, view) == _model_bytes(pairs, copy)
 
 
+def test_mvs_draws_within_the_view():
+    """The mvs sampler scores and decides a row by its position in the view,
+    so a view and its materialized copy fit the same model."""
+    X, y = _blocky_data()
+    idx = np.arange(3000, 4000)
+    ds = bonsai.Dataset(X, y)
+    pairs = dict(_PAIRS, **{"dispatch.sampler_name": "mvs", "sampler.subsample": "0.5"})
+    view = ds.subset(rows=idx)
+    copy = bonsai.Dataset(X[idx], y[idx], reference=ds)
+    assert _model_bytes(pairs, view) == _model_bytes(pairs, copy)
+    assert _model_bytes(pairs, view) != _model_bytes(dict(pairs, **_BERNOULLI), view)
+
+
 def test_subsample_never_draws_a_row_outside_the_view():
     """Every id drawn is one of the view's. The rows outside carry a label the
     view's never take, so one of them reaching a histogram moves the fit off

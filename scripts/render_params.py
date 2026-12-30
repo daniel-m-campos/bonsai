@@ -58,7 +58,7 @@ SECTION_INTRO = {
     "dispatch": "Selects the algorithm: which loss, which tree grower, which row sampler.",
     "booster": "The boosting loop: how many trees, how strongly each contributes, when to stop.",
     "tree": "Per-tree shape and regularization, the primary overfitting controls.",
-    "sampler": "Row subsampling, active only for the `bernoulli` and `goss` samplers.",
+    "sampler": "Row subsampling, active only for the `bernoulli`, `goss` and `mvs` samplers.",
     "bin_mapper": "Histogram binning: how feature values become the bins that splits search over.",
     "objective": "Extra parameters read only by the matching objective.",
     "metrics": "Which metrics to report during fit and eval; no effect on the trained model.",
@@ -72,7 +72,7 @@ EFFECTS = {
     # dispatch
     "dispatch.objective_name": "Training loss: mse, mae, huber, quantile, poisson, logloss, or softmax. Sets the gradients, the link, and the default metrics.",
     "dispatch.grower_name": "Tree-growth strategy: depthwise, leafwise, or levelwise (plus cuda_ variants). Leafwise cuts loss faster per node; levelwise builds symmetric trees.",
-    "dispatch.sampler_name": "Row-sampling strategy: all_rows, bernoulli (uniform subsample), or goss (keeps large-gradient rows). Trades a little accuracy for training speed.",
+    "dispatch.sampler_name": "Row-sampling strategy: all_rows, bernoulli (uniform subsample), goss (keeps large-gradient rows), or mvs (keeps a row with probability proportional to its gradient score and weights it by the inverse). Trades a little accuracy for training speed.",
     # booster
     "booster.n_iters": "Number of boosting rounds. More rounds lower training loss but risk overfitting; pair with a smaller learning_rate.",
     "booster.learning_rate": "Shrinks each tree's contribution. Lower values need more rounds but generalize better, the classic accuracy-versus-iterations trade.",
@@ -96,10 +96,11 @@ EFFECTS = {
     "tree.monotone_constraints": "Per-feature monotone direction: +1 increasing, -1 decreasing, 0 free. Forces predictions to respect known monotonic relationships. Honored by every grower.",
     "tree.interaction_constraints": "Feature groups allowed to interact on one tree path. Restricts which features co-split, encoding domain structure and limiting interactions.",
     # sampler
-    "sampler.subsample": "bernoulli sampler: fraction of rows drawn per tree. Below 1 adds randomness and speed, trading accuracy for less overfitting.",
+    "sampler.subsample": "bernoulli and mvs samplers: fraction of rows drawn per tree, in expectation under mvs. Below 1 adds randomness and speed, trading accuracy for less overfitting.",
     "sampler.top_rate": "goss sampler: fraction of large-gradient rows always kept. Higher retains more of the informative rows goss prioritizes.",
     "sampler.other_rate": "goss sampler: fraction sampled from the remaining small-gradient rows. Higher samples more, nearer full-data accuracy but slower.",
     "sampler.generator": "bernoulli sampler: `philox` decides each row from a counter of the seed, the round and the row, on every thread or on the device; `mt19937` draws as releases up to 2.13 did, which a model fit there needs to refit to the same bytes.",
+    "sampler.mvs_reg": "mvs sampler: weight of the squared hessian in a row's score, CatBoost's `mvs_reg`. 0 samples by gradient size alone and a large value approaches the uniform draw; -1, the default, derives it each round from the gradients.",
     # bin_mapper
     "bin_mapper.max_bin": "Histogram bins per feature. More bins give finer split candidates at higher histogram cost; measured standings use 255 and were insensitive to small changes near it.",
     "bin_mapper.n_samples": "Rows sampled to compute bin edges. More gives more accurate quantiles at higher binning cost; the default already stabilizes edges.",

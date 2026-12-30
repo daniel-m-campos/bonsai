@@ -83,7 +83,8 @@ concept ConfigSubStruct = section_index<Sub> < k_num_sections;
 
 constexpr std::array k_written_only_when_set{
     std::string_view{"n_targets"}, std::string_view{"model_shrink_rate"},
-    std::string_view{"model_shrink_mode"}, std::string_view{"model_shrink_init"}};
+    std::string_view{"model_shrink_mode"}, std::string_view{"model_shrink_init"},
+    std::string_view{"mvs_reg"}};
 
 constexpr bool written_only_when_set(std::string_view leaf)
 {

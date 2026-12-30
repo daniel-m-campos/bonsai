@@ -20,7 +20,7 @@ using Growers =
     TypeList<DepthwiseGrower<CpuHistogramEngine>, ObliviousGrower<CpuHistogramEngine>,
              LeafwiseGrower<CpuHistogramEngine>, CudaDepthwiseGrower,
              CudaObliviousGrower, CudaLeafwiseGrower>;
-using Samplers = TypeList<AllRowsSampler, BernoulliSampler, GossSampler>;
+using Samplers = TypeList<AllRowsSampler, BernoulliSampler, GossSampler, MvsSampler>;
 
 namespace detail
 {
