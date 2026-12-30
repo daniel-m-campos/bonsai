@@ -814,6 +814,65 @@ TEST_CASE("MvsSampler: a repeated candidate weighs like its materialized copies"
     }
 }
 
+// A view's list in any order, with rows repeated: a kept row is scaled once,
+// by the mean weight of its kept copies, and the thread count changes no bit.
+// The weights come from the materialized copy, where a unit hessian leaves
+// each kept position holding its own.
+TEST_CASE(
+    "MvsSampler: repeated candidates in any order weigh alike on any thread count",
+    "[sampler][mvs][candidates]")
+{
+    constexpr size_t      k_rows  = 50000;
+    constexpr size_t      k_round = 3;
+    std::mt19937          gen(29);
+    std::vector<row_id_t> candidates(60000);
+    std::ranges::generate(candidates,
+                          [&] { return static_cast<row_id_t>(gen() % k_rows); });
+    std::vector<float> row_grad(k_rows);
+    std::ranges::generate(
+        row_grad,
+        [&] { return (static_cast<float>(gen() % 2001) - 1000.0F) / 100.0F; });
+    std::vector<float> const row_hess(k_rows, 1.0F);
+    std::vector<float>       copy_grad(candidates.size());
+    std::ranges::transform(candidates, copy_grad.begin(),
+                           [&](row_id_t r) { return row_grad[r]; });
+    MvsSampler const s{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)};
+
+    parallel::set_n_threads(1);
+    MvsSample const serial = mvs_sampled(s, k_round, candidates, row_grad, row_hess);
+    parallel::set_n_threads(4);
+    MvsSample const threaded = mvs_sampled(s, k_round, candidates, row_grad, row_hess);
+    MvsSample const copy =
+        mvs_sampled(s, k_round, identity(candidates.size()), copy_grad,
+                    std::vector<float>(candidates.size(), 1.0F));
+    parallel::set_n_threads(0);
+
+    REQUIRE(threaded.rows == serial.rows);
+    REQUIRE(threaded.grad == serial.grad);
+    REQUIRE(threaded.hess == serial.hess);
+
+    std::vector<double>   weight_sum(k_rows, 0.0);
+    std::vector<uint32_t> kept_copies(k_rows, 0);
+    for (row_id_t const position : copy.rows)
+    {
+        weight_sum[candidates[position]] += copy.hess[position];
+        ++kept_copies[candidates[position]];
+    }
+    size_t n_off = 0;
+    for (size_t r = 0; r < k_rows; ++r)
+    {
+        double const expected =
+            kept_copies[r] == 0 ? 1.0 : weight_sum[r] / kept_copies[r];
+        bool const hess_holds = std::abs(serial.hess[r] - expected) <= 1e-5 * expected;
+        bool const grad_holds = std::abs(serial.grad[r] - (row_grad[r] * expected)) <=
+                                1e-5 * std::abs(row_grad[r] * expected);
+        n_off += hess_holds && grad_holds ? 0U : 1U;
+    }
+    REQUIRE(n_off == 0);
+    REQUIRE(std::ranges::count_if(kept_copies, [](uint32_t n) { return n > 1; }) >
+            1000);
+}
+
 TEST_CASE("MvsSampler: a round's draw carries the seed, the round and the knobs",
           "[sampler][mvs]")
 {
