@@ -75,7 +75,7 @@ One scaling caveat is recorded. The routing epilogue does O(depth) dependent loa
 
 Not every fit is eligible, and the boundaries are drawn by measurement. GOSS reads and reweights host gradients, so a device version is its own design. At the time of this campaign the renewal objectives, MAE, Huber, and Quantile, stayed on the host, because they rebuild leaves from host residuals and residency would download what it just avoided uploading. Decision 153 later moved that renewal onto the device, so they are eligible now, except for an oblivious tree under a monotone constraint, whose leaf table the host reprojects.
 
-Softmax stays host-side as well, because its per-class tree shape is a separate campaign. The eligible set today is MSE, LogLoss, Poisson, MAE, Huber, or Quantile, weighted or not, with uniform or Bernoulli row sampling and without DART. `BONSAI_HOST_OBJECTIVE=1` forces the host path.
+Softmax stays host-side as well, because its per-class tree shape is a separate campaign. The eligible set today is MSE, LogLoss, Poisson, MAE, Huber, or Quantile, weighted or not, with all-rows, Bernoulli or MVS row sampling and without DART. `BONSAI_HOST_OBJECTIVE=1` forces the host path.
 
 ## What it teaches
 
