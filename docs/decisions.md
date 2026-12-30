@@ -3410,11 +3410,30 @@ The serial draw is 95 ms a round on that host's cores, the threaded counter draw
 
 On the host plane, an M2 at 4 threads, levelwise, 3.66M x 8, 20 rounds: `sample` reads 0.67 s under `mt19937` and 0.09 to 0.10 s under `philox`, with `grow` at 0.95 s in both. Of the 34 host object files, 18 are byte-identical to main's, the split finders, the bin store and the Dataset among them. In the growers' object 389 of 394 functions hold the same instructions. The five that differ run once a tree: the three `grow` bodies of the node growers, longer by at most 8 instructions, and `DenseFrame::open` with the `DenseBuild` constructor, each a few shorter, because the root's cover is now written once, from the row count the engine reports for the root.
 
+**Measured on an x86 host and a discrete GPU.** A rented L40S on an EPYC 7452 host, 8 threads under a 13.6-core quota, at the report's shape and config: `cuda_levelwise`, depth 6, 880 trees, learning rate 0.08, weighted MSE, one `+1` feature, `subsample` 0.8, one fit per process, two passes with the order of the arms flipped, seconds at the min. The 1,971-feature shape ran 220 trees.
+
+| shape | arm | sample | grow | fit | sample share of the fit |
+|---|---|---|---|---|---|
+| 3.66M x 254 | `mt19937` | 46.97 | 9.66 | 56.69 | 82.9% |
+| 3.66M x 254 | `philox`, host list | 4.31 | 9.46 | 13.82 | 31.2% |
+| 3.66M x 254 | `philox`, device draw | 0.00 | 7.84 | **7.89** | 0.0% |
+| 3.66M x 254 | all rows | 0.01 | 8.64 | 8.69 | 0.1% |
+| 1.35M x 254 | `mt19937` | 17.26 | 4.68 | 21.96 | 78.6% |
+| 1.35M x 254 | `philox`, host list | 1.51 | 4.41 | 5.94 | 25.4% |
+| 1.35M x 254 | `philox`, device draw | 0.00 | 4.15 | **4.17** | 0.0% |
+| 1.35M x 254 | all rows | 0.00 | 4.39 | 4.41 | 0.0% |
+| 3.66M x 1,971 | `mt19937` | 11.63 | 10.29 | 21.96 | 53.0% |
+| 3.66M x 1,971 | `philox`, host list | 1.15 | 10.33 | 11.53 | 10.0% |
+| 3.66M x 1,971 | `philox`, device draw | 0.00 | 9.89 | **9.94** | 0.0% |
+| 3.66M x 1,971 | all rows | 0.01 | 11.09 | 11.14 | 0.1% |
+
+The fit at the report's shape goes from 56.69 s to 7.89 s, and reads below the all-rows fit because its trees are grown on 80% of the rows. The draw did not move into `grow`: over 40 rounds with the device profile on, root staging read 0.00 s under the device draw with `root_draws` at 40, and 0.05 s under the host list. The serial draw is 53 ms a round on this host at 3.66M rows. Host list and device draw wrote the same model bytes at all three shapes, and every arm the same bytes in both passes. The `[cuda]` suite read 113 passed and 1 skipped on this device, and its three device hashes equal the Jetson's. On the host plane of the same pod, levelwise at 8 threads, `sample` under `philox` read 0.13 s over 20 rounds at 4M x 250 and 0.08 s over 10 rounds at 4M x 2,000, beside a `grow` of 8.84 s and 39.27 s.
+
 **Rejected.** A fourth sampler name beside `bernoulli`: a sampler type is one more booster instantiation for every grower and booster kind in an object that already holds 7,800 functions, and the slow draw would stay the default for every config that does not learn the new name. Keeping `mt19937` the default and the counter the option, for the same reason. The row id as the counter: a view fit would stop matching its materialized copy, and every copy of a repeated row would be kept or dropped together. A device draw of the mt19937 stream: the stream is serial by definition. Writing the key whenever it differs from what a missing key loads as, which would make every load return the generator its fit stated: a config that pins `mt19937` beside another sampler would write a file that differs from the old one by a key its fit never read. Zeroing the gradient and hessian of the rows not drawn, in place of a compacted list: every histogram and partition pass would still visit every row, which gives back the fifth of the work a 0.8 sample saves, and node covers would count rows the tree never trained on. One kernel that writes kept rows through an atomic cursor: the list's order would change from run to run, where two passes write the host's order with one small read between them.
 
 **Vocabulary.** `philox` enters the public names as the published name of the generator. Its nearest neighbor is the `mt19937` stream, and the rule that separates them is the decision above: a stream has a state and an order, a counter function has neither. The reopener below covers it.
 
-**Not covered.** An x86 host and a discrete GPU, on either plane: nothing here is timed on one, and the report's shape (254 features, 880 trees) is not reproduced. GOSS still ranks gradients and draws its remainder from the mt19937 stream on the host, and a GOSS fit is not resident. A resident fit over a view draws on the host and uploads its list. Feature sampling is untouched (decision 168).
+**Not covered.** The report's own host and GPU, a Xeon 6521P and an RTX 5090: the L40S pod stands in for them. GOSS still ranks gradients and draws its remainder from the mt19937 stream on the host, and a GOSS fit is not resident. A resident fit over a view draws on the host and uploads its list. Feature sampling is untouched (decision 168).
 
 **Reopener.** A profile at the reported shape whose `sample` bucket is not near zero, or whose `grow` rose by more than `root_stage` fell. A resident fit over a view whose host list and upload show in a profile, which would ask for the draw over a device row map. A statistical defect of Philox2x32-10 on these counters, which the knob can answer with a third name.
 
@@ -3465,7 +3484,43 @@ MVS beats Bernoulli in three of the four cells, by 4.1, 14.6 and 8.5 Welch stand
 
 **Timing.** M2, host levelwise, 3.66M x 8, 20 rounds, weighted MSE, subsample 0.8, four threads, `sample` bucket of `BONSAI_FIT_PROFILE`: 0.01 s with all rows, 0.10 s under Bernoulli, 0.24 s under MVS and 2.27 s under GOSS, beside a `grow` of 0.83 to 0.97 s.
 
-On a CUDA grower the draw runs on the device. Jetson Orin Nano, 3.66M x 16, 40 rounds, the same weighted fit, `cuda_levelwise`, the fastest of three interleaved passes, with root staging read from `BONSAI_CUDA_PROFILE`:
+On a CUDA grower the draw runs on the device. A rented L40S on an EPYC 7452 host, the pod and the config of decision 186's table (`cuda_levelwise`, depth 6, 880 trees, weighted MSE, `subsample` 0.8, 8 threads, two passes with the order flipped, seconds at the min; 220 trees at 1,971 features):
+
+| shape | arm | `objective` | `sample` | `grow` | fit |
+|---|---|---|---|---|---|
+| 3.66M x 254 | `mvs`, drawn on the device | 0.00 | 0.00 | 8.15 | **8.19** |
+| 3.66M x 254 | `mvs`, host round (`BONSAI_HOST_SAMPLE=1`) | 4.50 | 19.03 | 31.89 | 56.45 |
+| 3.66M x 254 | `bernoulli`, drawn on the device | 0.00 | 0.00 | 7.84 | 7.89 |
+| 1.35M x 254 | `mvs`, drawn on the device | 0.00 | 0.00 | 4.36 | **4.38** |
+| 1.35M x 254 | `mvs`, host round | 1.45 | 6.45 | 13.30 | 21.44 |
+| 1.35M x 254 | `bernoulli`, drawn on the device | 0.00 | 0.00 | 4.15 | 4.17 |
+| 3.66M x 1,971 | `mvs`, drawn on the device | 0.00 | 0.00 | 9.94 | **9.99** |
+| 3.66M x 1,971 | `mvs`, host round | 1.11 | 4.60 | 24.78 | 30.76 |
+| 3.66M x 1,971 | `bernoulli`, drawn on the device | 0.00 | 0.00 | 9.89 | 9.94 |
+
+At the report's shape the device draw takes the MVS fit from 56.45 s to 8.19 s (-85%), 0.30 s above the Bernoulli fit over 880 trees. Root staging read 0.02 s over 40 rounds with the device profile on and `root_draws` at 40: half a millisecond a round at 3.66M rows. Every arm wrote the same model bytes in both passes.
+
+The three samplers at the four shapes the request names, on the same pod. On the device, `cuda_levelwise`, 100 rounds, fit seconds; `sample` read 0.00 or 0.01 s in every cell:
+
+| shape | `all_rows` | `bernoulli` | `mvs` |
+|---|---|---|---|
+| 1M x 250 | 0.47 | 0.44 | 0.47 |
+| 4M x 250 | 1.08 | 0.95 | 1.00 |
+| 1M x 2,000 | 2.43 | 2.25 | 2.29 |
+| 4M x 2,000 | 5.66 | 4.98 | 5.06 |
+
+On the host, levelwise at 8 threads, 20 rounds at 250 features and 10 at 2,000, as fit seconds with the `sample` bucket in parentheses:
+
+| shape | `all_rows` | `bernoulli` | `mvs` |
+|---|---|---|---|
+| 1M x 250 | 2.44 (0.00) | 2.47 (0.03) | 2.52 (0.12) |
+| 4M x 250 | 9.78 (0.01) | 9.14 (0.13) | 9.56 (0.50) |
+| 1M x 2,000 | 9.68 (0.00) | 9.36 (0.02) | 8.20 (0.06) |
+| 4M x 2,000 | 35.01 (0.01) | 39.47 (0.08) | 36.70 (0.27) |
+
+The host draw is 25 to 27 ms a round under MVS at 4M rows and 6.5 to 8 ms under Bernoulli, at most 5.2% of a fit. The host fit column is not a comparison between samplers: the pod shares its machine, and the two passes of one arm differed by up to 17% in `grow` (35.0 s and 41.0 s for all rows at 4M x 2,000). No fit was throttled against the quota.
+
+The same change on a small device. Jetson Orin Nano, 3.66M x 16, 40 rounds, the same weighted fit, `cuda_levelwise`, the fastest of three interleaved passes, with root staging read from `BONSAI_CUDA_PROFILE`:
 
 | sampler | `objective` | `sample` | `grow` | root staging inside `grow` | fit |
 |---|---|---|---|---|---|
@@ -3474,12 +3529,12 @@ On a CUDA grower the draw runs on the device. Jetson Orin Nano, 3.66M x 16, 40 r
 | `mvs`, drawn on the device | 0.00 s | 0.00 s | 1.91 s | 0.63 s | 1.96 s |
 | `mvs`, host round (`BONSAI_HOST_SAMPLE=1`) | 0.32 s | 1.48 s | 4.26 s | 0.10 s | 6.16 s |
 
-The device draw takes the MVS fit from 6.16 s to 1.96 s (-68%), where the host round paid for the objective, the draw, and the upload of gradients and rows and the download of leaf values each round. What an MVS fit still pays over Bernoulli is root staging, 16 ms a round: the score pass in double precision, the threshold passes, and the weights. `cuda_depthwise` reads 1.97 s against 1.42 s under Bernoulli and `cuda_leafwise` 1.89 s against 1.36 s. Every arm gave the same model bytes in its three passes. Before the device draw, in a separate run of this cell, GOSS read 15.55 s beside a Bernoulli fit of 1.43 s and the Jetson's host levelwise grower 8.56 s under MVS against 7.64 s under Bernoulli. The Jetson's GPU clock follows load and its double-precision arithmetic is slow, so these totals are not evidence for another device, but the order is.
+The device draw takes the MVS fit from 6.16 s to 1.96 s (-68%), where the host round paid for the objective, the draw, and the upload of gradients and rows and the download of leaf values each round. What an MVS fit still pays over Bernoulli there is root staging, 16 ms a round against the L40S's half millisecond: the score pass in double precision, the threshold passes, and the weights. `cuda_depthwise` reads 1.97 s against 1.42 s under Bernoulli and `cuda_leafwise` 1.89 s against 1.36 s. Every arm gave the same model bytes in its three passes. Before the device draw, in a separate run of this cell, GOSS read 15.55 s beside a Bernoulli fit of 1.43 s and the Jetson's host levelwise grower 8.56 s under MVS against 7.64 s under Bernoulli. The Jetson's GPU clock follows load and its double-precision arithmetic is slow, so its totals are not evidence for another device.
 
 **Rejected.** Leaving MVS to the host round on a CUDA grower: the last row of the table. A sort of each run on the device, as the host does: the iteration is reads and sums over a buffer the kernel already holds. Recomputing the score in every threshold pass instead of holding it: 1.67 s of root staging against 0.63 s, with the same model bytes. A device draw that is the bit twin of the host's: the resident objective computes its gradients in another floating-point order, so the claim could not be kept for any sampler that reads them. Leaf values over all rows, as CatBoost does: a change to every grower for a sampler. One threshold over all candidates: a selection over every row on one thread, and a kept count that is exact only in total. A comparison sort of each run on the host: 27 ms a round at 3.66M rows on four M2 cores against 12 ms for the counting passes, with the same kept rows in 36 of 36 fits. CatBoost's block of 8,192: its generator differs, so no block size makes the two libraries keep the same rows.
 
 **Vocabulary.** `mvs` enters the public names as the published name of the method. Its nearest neighbor is `goss`: GOSS keeps one group whole and amplifies a uniform draw from the rest by one factor, MVS gives every row its own probability and weight. The measurement is the bonsai table above, where the uniform draw loses at a subsample of 0.5 on California Housing.
 
-**Not covered.** An x86 host and a discrete GPU: nothing here is timed on one, and the share of root staging in an MVS fit will differ there. A classification set. Timings at 1M and 4M rows by 250 and 2,000 features, which the request asks for and which need a rented host. CatBoost on its GPU, whose default bootstrap is Bayesian and where `mvs_reg` is not supported.
+**Not covered.** The report's own host and GPU, a Xeon 6521P and an RTX 5090: the L40S pod stands in for them. A classification set. CatBoost on its GPU, whose default bootstrap is Bayesian and where `mvs_reg` is not supported.
 
-**Reopener.** Root staging that shows in an MVS fit on a discrete GPU: the score pass and the threshold passes are where it goes, and a threshold from a histogram of the scores is the next thing to price. An MVS fit over a view on a CUDA grower at production size, which still runs host rounds. A set on which MVS loses to Bernoulli at the same subsample by more than the seed spread, which would put the default `mvs_reg` or the threshold run in question.
+**Reopener.** Root staging that shows in an MVS fit, as it does on the Jetson and does not on the L40S: the score pass and the threshold passes are where it goes, and a threshold from a histogram of the scores is the next thing to price. An MVS fit over a view on a CUDA grower at production size, which still runs host rounds. A set on which MVS loses to Bernoulli at the same subsample by more than the seed spread, which would put the default `mvs_reg` or the threshold run in question.
