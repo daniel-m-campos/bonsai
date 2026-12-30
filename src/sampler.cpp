@@ -461,28 +461,56 @@ void weigh_distinct_rows(floats_out grad, floats_out hess, row_index_view candid
         });
 }
 
+struct KeptWeights
+{
+    float    sum    = 0.0F;
+    uint32_t copies = 0;
+};
+
+struct RowRange
+{
+    size_t first, last;
+
+    static RowRange of(size_t n_rows, size_t owner, size_t n_owners)
+    {
+        return {.first = n_rows * owner / n_owners,
+                .last  = n_rows * (owner + 1) / n_owners};
+    }
+
+    bool has(row_id_t r) const
+    {
+        return r >= first && r < last;
+    }
+};
+
 void weigh_repeated_rows(floats_out grad, floats_out hess, row_index_view candidates,
                          std::span<float const> weights)
 {
-    std::vector<float>    weight_sum(grad.size(), 0.0F);
-    std::vector<uint32_t> kept_copies(grad.size(), 0);
-    for (size_t position = 0; position < candidates.size(); ++position)
-    {
-        if (weights[position] != 0.0F)
+    std::vector<KeptWeights> kept(grad.size());
+    auto const               n_owners = static_cast<size_t>(parallel::n_threads());
+    parallel::for_each_index(
+        n_owners,
+        [&](size_t owner)
         {
-            weight_sum[candidates[position]] += weights[position];
-            ++kept_copies[candidates[position]];
-        }
-    }
-    for (row_id_t const r : candidates)
-    {
-        if (kept_copies[r] != 0)
-        {
-            scale_row(grad, hess, r,
-                      weight_sum[r] / static_cast<float>(kept_copies[r]));
-            kept_copies[r] = 0;
-        }
-    }
+            RowRange const owned = RowRange::of(grad.size(), owner, n_owners);
+            for (size_t position = 0; position < candidates.size(); ++position)
+            {
+                row_id_t const r = candidates[position];
+                if (weights[position] != 0.0F && owned.has(r))
+                {
+                    kept[r].sum += weights[position];
+                    ++kept[r].copies;
+                }
+            }
+            for (size_t r = owned.first; r < owned.last; ++r)
+            {
+                if (kept[r].copies != 0)
+                {
+                    scale_row(grad, hess, static_cast<row_id_t>(r),
+                              kept[r].sum / static_cast<float>(kept[r].copies));
+                }
+            }
+        });
 }
 
 } // namespace
