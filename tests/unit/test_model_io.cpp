@@ -23,6 +23,7 @@
 #include "bonsai/objective.hpp"
 #include "bonsai/registry/make_booster.hpp"
 #include "bonsai/registry/names.hpp"
+#include "bonsai/sampler.hpp"
 #include "bonsai/typelist.hpp"
 #include "bonsai/types.hpp"
 #include "test_booster_helpers.hpp"
@@ -277,6 +278,42 @@ TEST_CASE("ModelIo: the generator key is written for a counter draw only",
         auto const [text, loaded] = saved_text(cfg);
         CHECK(text.find("generator") == std::string::npos);
         CHECK(loaded == SamplerConfig{}.generator);
+    }
+}
+
+// INVARIANT: mvs-reg-key-only-when-stated
+// sampler.mvs_reg is written when a config states one and left out at its
+// default, the value derived from the gradients, so a model of any sampler
+// fit without the knob is the file the releases before the knob wrote, and a
+// file without the key loads as derived.
+TEST_CASE("ModelIo: the mvs_reg key is written only when it is stated",
+          "[model_io][config]")
+{
+    auto const [mappers, train, batch] = build(separable_batch());
+    Config cfg                         = tiny_cfg();
+    cfg.dispatch.sampler_name          = "mvs";
+    cfg.sampler.subsample              = 0.8F;
+    auto const saved_text              = [&]
+    {
+        auto booster = make_booster(cfg);
+        booster->update_one_iter(train);
+        auto const bytes = io::save_booster_bytes(*booster, mappers, cfg);
+        return std::pair{std::string(bytes.begin(), bytes.end()),
+                         io::load_booster_bytes(bytes).cfg.sampler.mvs_reg};
+    };
+
+    SECTION("the derived value writes no key")
+    {
+        auto const [text, loaded] = saved_text();
+        CHECK(text.find("mvs_reg") == std::string::npos);
+        CHECK(loaded == MvsSampler::k_reg_from_gradients);
+    }
+    SECTION("a stated value is written and read back")
+    {
+        cfg.sampler.mvs_reg       = 0.25F;
+        auto const [text, loaded] = saved_text();
+        CHECK(text.find("mvs_reg") != std::string::npos);
+        CHECK(loaded == 0.25F);
     }
 }
 

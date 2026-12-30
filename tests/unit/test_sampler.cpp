@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <numeric>
 #include <random>
@@ -521,6 +522,308 @@ TEST_CASE("GossSampler: invalid rates throw ConfigError", "[sampler][goss][confi
     CHECK_THROWS_AS(GossSampler{zero}, ConfigError);
 }
 
+namespace
+{
+
+Config mvs_cfg(float fraction, float reg)
+{
+    Config cfg          = cfg_with_subsample(fraction);
+    cfg.sampler.mvs_reg = reg;
+    return cfg;
+}
+
+struct MvsSample
+{
+    std::vector<row_id_t> rows;
+    std::vector<float>    grad;
+    std::vector<float>    hess;
+};
+
+MvsSample mvs_sampled(MvsSampler const &s, size_t round,
+                      std::vector<row_id_t> const &candidates, std::vector<float> grad,
+                      std::vector<float> hess)
+{
+    std::mt19937 rng(0);
+    MvsSample    sample{std::vector<row_id_t>(candidates.size()), std::move(grad),
+                     std::move(hess)};
+    sample.rows.resize(
+        s.sample(sample.grad, sample.hess, rng, round, candidates, sample.rows));
+    return sample;
+}
+
+} // namespace
+
+// INVARIANT: mvs-keeps-by-score-over-threshold-and-weighs-by-its-inverse
+// Forty rows score 100 and 3,960 score 1 at a subsample of one half, so the
+// threshold is 3960 / (2000 - 40): a row above it is kept whole, and a row
+// below it is kept when the round's RowDraw at score over threshold has its
+// position, with grad and hess divided by that probability.
+TEST_CASE("MvsSampler: keeps by score over threshold and weighs by the inverse",
+          "[sampler][mvs]")
+{
+    constexpr size_t   k_rows       = 4000;
+    constexpr size_t   k_large_step = 100;
+    constexpr float    k_large      = 100.0F;
+    constexpr size_t   k_round      = 3;
+    Config const       cfg          = mvs_cfg(0.5F, 0.0F);
+    std::vector<float> grad(k_rows);
+    for (size_t i = 0; i < k_rows; ++i)
+    {
+        float const sign = (i % 2 == 0) ? 1.0F : -1.0F;
+        grad[i]          = sign * ((i % k_large_step == 0) ? k_large : 1.0F);
+    }
+    double const  threshold = 3960.0 / (2000.0 - 40.0);
+    auto const    p_small   = static_cast<float>(1.0 / threshold);
+    RowDraw const small_draw =
+        RowDraw::of(cfg.booster_config.random_seed, k_round, p_small);
+
+    auto run = [&]
+    {
+        return mvs_sampled(MvsSampler{cfg}, k_round, identity(k_rows), grad,
+                           std::vector<float>(k_rows, 1.0F));
+    };
+    parallel::set_n_threads(1);
+    MvsSample const serial = run();
+    parallel::set_n_threads(4);
+    MvsSample const sample = run();
+    parallel::set_n_threads(0);
+    CHECK(sample.rows == serial.rows);
+    CHECK(sample.grad == serial.grad);
+
+    std::vector<row_id_t> expected;
+    for (size_t i = 0; i < k_rows; ++i)
+    {
+        bool const large = i % k_large_step == 0;
+        bool const kept  = large || small_draw.has(static_cast<uint32_t>(i));
+        if (kept)
+        {
+            expected.push_back(static_cast<row_id_t>(i));
+        }
+        float const weight = (kept && !large) ? 1.0F / p_small : 1.0F;
+        CHECK(sample.grad[i] == grad[i] * weight);
+        CHECK(sample.hess[i] == weight);
+    }
+    CHECK(sample.rows == expected);
+    CHECK(expected.size() > 1800);
+    CHECK(expected.size() < 2200);
+}
+
+TEST_CASE("MvsSampler: equal scores draw as the bernoulli counter draw",
+          "[sampler][mvs]")
+{
+    constexpr size_t   k_rows     = 40000;
+    constexpr float    k_fraction = 0.8F;
+    constexpr size_t   k_round    = 7;
+    Config const       cfg = mvs_cfg(k_fraction, MvsSampler::k_reg_from_gradients);
+    std::vector<float> grad(k_rows);
+    for (size_t i = 0; i < k_rows; ++i)
+    {
+        grad[i] = (i % 3 == 0) ? 2.5F : -2.5F;
+    }
+    auto const      candidates = identity(k_rows);
+    MvsSample const sample     = mvs_sampled(MvsSampler{cfg}, k_round, candidates, grad,
+                                             std::vector<float>(k_rows, 1.0F));
+
+    CHECK(sample.rows ==
+          kept_by(RowDraw::of(cfg.booster_config.random_seed, k_round, k_fraction),
+                  candidates));
+    for (row_id_t const r : sample.rows)
+    {
+        CHECK(sample.grad[r] == grad[r] * (1.0F / k_fraction));
+        CHECK(sample.hess[r] == 1.0F / k_fraction);
+    }
+}
+
+TEST_CASE("MvsSampler: a subsample of one keeps every candidate unscaled",
+          "[sampler][mvs][edge]")
+{
+    std::vector<float> const grad{3.0F, -0.25F, 0.0F, 8.0F, -1.0F};
+    auto const               candidates = identity(grad.size());
+    MvsSample const sample = mvs_sampled(MvsSampler{mvs_cfg(1.0F, 0.5F)}, 0, candidates,
+                                         grad, std::vector<float>(grad.size(), 2.0F));
+
+    CHECK(sample.rows == candidates);
+    CHECK(sample.grad == grad);
+    CHECK(sample.hess == std::vector<float>(grad.size(), 2.0F));
+}
+
+// INVARIANT: mvs-kept-sums-estimate-the-candidates-sums
+// Over 200 rounds the mean kept count is the subsample and the mean kept
+// gradient and hessian sums are the candidates' sums, each within half a
+// percent of the scale it is measured on.
+TEST_CASE("MvsSampler: kept sums estimate the sums over the candidates",
+          "[sampler][mvs]")
+{
+    constexpr size_t                      k_rows     = 20000;
+    constexpr size_t                      k_rounds   = 200;
+    constexpr float                       k_fraction = 0.3F;
+    constexpr double                      k_band     = 0.005;
+    std::mt19937                          data_rng(11);
+    std::normal_distribution<float>       normal(0.0F, 1.0F);
+    std::uniform_real_distribution<float> uniform(0.5F, 1.5F);
+    std::vector<float>                    grad(k_rows);
+    std::vector<float>                    hess(k_rows);
+    std::ranges::generate(grad, [&] { return normal(data_rng); });
+    std::ranges::generate(hess, [&] { return uniform(data_rng); });
+    auto const sum_of = [](std::vector<float> const &values, auto const &rows)
+    {
+        double sum = 0.0;
+        for (row_id_t const r : rows)
+        {
+            sum += values[r];
+        }
+        return sum;
+    };
+    auto const   candidates = identity(k_rows);
+    double const grad_sum   = sum_of(grad, candidates);
+    double const hess_sum   = sum_of(hess, candidates);
+    double       abs_grad   = 0.0;
+    for (float const g : grad)
+    {
+        abs_grad += std::abs(g);
+    }
+
+    MvsSampler const s{mvs_cfg(k_fraction, MvsSampler::k_reg_from_gradients)};
+    double           kept      = 0.0;
+    double           kept_grad = 0.0;
+    double           kept_hess = 0.0;
+    for (size_t round = 0; round < k_rounds; ++round)
+    {
+        MvsSample const sample = mvs_sampled(s, round, candidates, grad, hess);
+        kept += static_cast<double>(sample.rows.size());
+        kept_grad += sum_of(sample.grad, sample.rows);
+        kept_hess += sum_of(sample.hess, sample.rows);
+    }
+    auto const rounds = static_cast<double>(k_rounds);
+    auto const rows   = static_cast<double>(k_rows);
+    CHECK_THAT(kept / rounds / rows,
+               Catch::Matchers::WithinAbs(static_cast<double>(k_fraction), k_band));
+    CHECK_THAT(kept_grad / rounds,
+               Catch::Matchers::WithinAbs(grad_sum, k_band * abs_grad));
+    CHECK_THAT(kept_hess / rounds,
+               Catch::Matchers::WithinAbs(hess_sum, k_band * hess_sum));
+}
+
+TEST_CASE("MvsSampler: the derived mvs_reg is the squared ratio of absolute "
+          "gradient to hessian",
+          "[sampler][mvs]")
+{
+    constexpr size_t   k_rows = 6000;
+    std::vector<float> grad(k_rows);
+    for (size_t i = 0; i < k_rows; ++i)
+    {
+        grad[i] = (i % 2 == 0) ? 1.0F : -3.0F;
+    }
+    std::vector<float> const hess(k_rows, 1.0F);
+    auto const               candidates = identity(k_rows);
+    auto const               sample_at  = [&](float reg)
+    { return mvs_sampled(MvsSampler{mvs_cfg(0.4F, reg)}, 1, candidates, grad, hess); };
+
+    MvsSample const derived = sample_at(MvsSampler::k_reg_from_gradients);
+    MvsSample const stated  = sample_at(4.0F);
+    MvsSample const without = sample_at(0.0F);
+    CHECK(derived.rows == stated.rows);
+    CHECK(derived.grad == stated.grad);
+    CHECK(derived.rows != without.rows);
+}
+
+TEST_CASE("MvsSampler: the same seed and round give the same draw", "[sampler][mvs]")
+{
+    constexpr size_t                k_rows = 5000;
+    std::mt19937                    data_rng(5);
+    std::normal_distribution<float> normal(0.0F, 1.0F);
+    std::vector<float>              grad(k_rows);
+    std::ranges::generate(grad, [&] { return normal(data_rng); });
+    std::vector<float> const hess(k_rows, 1.0F);
+    auto const               candidates = identity(k_rows);
+    MvsSampler const         s{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)};
+
+    MvsSample const first = mvs_sampled(s, 2, candidates, grad, hess);
+    MvsSample const again = mvs_sampled(s, 2, candidates, grad, hess);
+    MvsSample const later = mvs_sampled(s, 3, candidates, grad, hess);
+    CHECK(first.rows == again.rows);
+    CHECK(first.grad == again.grad);
+    CHECK(first.rows != later.rows);
+}
+
+TEST_CASE("MvsSampler: draws out of the candidates and leaves other rows alone",
+          "[sampler][mvs][candidates]")
+{
+    constexpr size_t                k_rows = 3000;
+    std::mt19937                    data_rng(9);
+    std::normal_distribution<float> normal(0.0F, 1.0F);
+    std::vector<float>              grad(k_rows);
+    std::ranges::generate(grad, [&] { return normal(data_rng); });
+    std::vector<float> const hess(k_rows, 1.0F);
+    std::vector<row_id_t>    candidates;
+    for (row_id_t r = 1; r < k_rows; r += 3)
+    {
+        candidates.push_back(r);
+    }
+    MvsSample const sample =
+        mvs_sampled(MvsSampler{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)}, 0,
+                    candidates, grad, hess);
+
+    CHECK(std::ranges::is_sorted(sample.rows));
+    CHECK(std::ranges::includes(candidates, sample.rows));
+    CHECK(sample.rows.size() < candidates.size());
+    for (row_id_t r = 0; r < k_rows; ++r)
+    {
+        if (!std::ranges::binary_search(sample.rows, r))
+        {
+            CHECK(sample.grad[r] == grad[r]);
+            CHECK(sample.hess[r] == 1.0F);
+        }
+    }
+}
+
+TEST_CASE("MvsSampler: a repeated candidate weighs like its materialized copies",
+          "[sampler][mvs][candidates]")
+{
+    std::vector<row_id_t> const candidates{0, 0, 0, 1, 1, 1, 2, 2, 3, 3};
+    std::vector<float> const    row_grad{5.0F, -0.5F, 0.3F, -0.2F};
+    MvsSampler const            s{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)};
+    auto const kept_mass = [&](MvsSample const &sample, bool by_position)
+    {
+        std::vector<double> mass(row_grad.size(), 0.0);
+        for (row_id_t const id : sample.rows)
+        {
+            mass[by_position ? candidates[id] : id] += sample.grad[id];
+        }
+        return mass;
+    };
+    std::vector<float> copy_grad(candidates.size());
+    std::ranges::transform(candidates, copy_grad.begin(),
+                           [&](row_id_t r) { return row_grad[r]; });
+
+    for (size_t round = 0; round < 32; ++round)
+    {
+        MvsSample const view = mvs_sampled(s, round, candidates, row_grad,
+                                           std::vector<float>(row_grad.size(), 1.0F));
+        MvsSample const copy =
+            mvs_sampled(s, round, identity(candidates.size()), copy_grad,
+                        std::vector<float>(candidates.size(), 1.0F));
+
+        REQUIRE(view.rows.size() == copy.rows.size());
+        auto const view_mass = kept_mass(view, false);
+        auto const copy_mass = kept_mass(copy, true);
+        for (size_t r = 0; r < row_grad.size(); ++r)
+        {
+            CHECK_THAT(view_mass[r], Catch::Matchers::WithinRel(copy_mass[r], 1e-6));
+        }
+    }
+}
+
+TEST_CASE("MvsSampler: an invalid subsample or mvs_reg throws ConfigError",
+          "[sampler][mvs][ctor]")
+{
+    CHECK_THROWS_AS(MvsSampler{mvs_cfg(0.0F, 0.0F)}, ConfigError);
+    CHECK_THROWS_AS(MvsSampler{mvs_cfg(1.5F, 0.0F)}, ConfigError);
+    CHECK_THROWS_AS(MvsSampler{mvs_cfg(0.5F, -0.5F)}, ConfigError);
+    CHECK_NOTHROW(MvsSampler{mvs_cfg(0.5F, 0.0F)});
+    CHECK_NOTHROW(MvsSampler{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)});
+}
+
 // The traits decide, at compile time, whether the booster may skip the
 // per-tree refill and whether a fit may keep its gradients on the device.
 // Getting either wrong for a new sampler is silent: the fit still runs and
@@ -540,6 +843,10 @@ static_assert(sampler_traits<GossSampler>::reads_gradients,
               "GOSS ranks by |grad|, so the host must have them");
 static_assert(!sampler_traits<GossSampler>::copies_view_verbatim);
 static_assert(RowDrawSampler<BernoulliSampler>);
+static_assert(sampler_traits<MvsSampler>::reads_gradients,
+              "MVS scores a row by its gradient, so the host must have them");
+static_assert(!sampler_traits<MvsSampler>::copies_view_verbatim);
 static_assert(
-    !RowDrawSampler<AllRowsSampler> && !RowDrawSampler<GossSampler>,
+    !RowDrawSampler<AllRowsSampler> && !RowDrawSampler<GossSampler> &&
+        !RowDrawSampler<MvsSampler>,
     "only a sampler that states its round as a RowDraw hands one to the device");

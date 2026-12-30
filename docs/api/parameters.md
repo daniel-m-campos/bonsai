@@ -14,7 +14,7 @@ Selects the algorithm: which loss, which tree grower, which row sampler.
 |---|---|---|---|
 | [`grower_name`](#dispatch.grower_name){ #dispatch.grower_name .bz-param } | string | `"depthwise"` | Tree-growth strategy: depthwise, leafwise, or levelwise (plus cuda_ variants). Leafwise cuts loss faster per node; levelwise builds symmetric trees. |
 | [`objective_name`](#dispatch.objective_name){ #dispatch.objective_name .bz-param } | string | `"mse"` | Training loss: mse, mae, huber, quantile, poisson, logloss, or softmax. Sets the gradients, the link, and the default metrics. |
-| [`sampler_name`](#dispatch.sampler_name){ #dispatch.sampler_name .bz-param } | string | `"all_rows"` | Row-sampling strategy: all_rows, bernoulli (uniform subsample), or goss (keeps large-gradient rows). Trades a little accuracy for training speed. |
+| [`sampler_name`](#dispatch.sampler_name){ #dispatch.sampler_name .bz-param } | string | `"all_rows"` | Row-sampling strategy: all_rows, bernoulli (uniform subsample), goss (keeps large-gradient rows), or mvs (keeps a row with probability proportional to its gradient score and weights it by the inverse). Trades a little accuracy for training speed. |
 
 ## booster
 
@@ -52,13 +52,14 @@ Per-tree shape and regularization, the primary overfitting controls.
 
 ## sampler
 
-Row subsampling, active only for the `bernoulli` and `goss` samplers.
+Row subsampling, active only for the `bernoulli`, `goss` and `mvs` samplers.
 
 | parameter | type | default | effect |
 |---|---|---|---|
 | [`generator`](#sampler.generator){ #sampler.generator .bz-param } | string | `"philox"` | bernoulli sampler: `philox` decides each row from a counter of the seed, the round and the row, on every thread or on the device; `mt19937` draws as releases up to 2.13 did, which a model fit there needs to refit to the same bytes. |
+| [`mvs_reg`](#sampler.mvs_reg){ #sampler.mvs_reg .bz-param } | float | `-1.0` | mvs sampler: weight of the squared hessian in a row's score, CatBoost's `mvs_reg`. 0 samples by gradient size alone and a large value approaches the uniform draw; -1, the default, derives it each round from the gradients. |
 | [`other_rate`](#sampler.other_rate){ #sampler.other_rate .bz-param } | float | `0.1` | goss sampler: fraction sampled from the remaining small-gradient rows. Higher samples more, nearer full-data accuracy but slower. |
-| [`subsample`](#sampler.subsample){ #sampler.subsample .bz-param } | float | `1.0` | bernoulli sampler: fraction of rows drawn per tree. Below 1 adds randomness and speed, trading accuracy for less overfitting. |
+| [`subsample`](#sampler.subsample){ #sampler.subsample .bz-param } | float | `1.0` | bernoulli and mvs samplers: fraction of rows drawn per tree, in expectation under mvs. Below 1 adds randomness and speed, trading accuracy for less overfitting. |
 | [`top_rate`](#sampler.top_rate){ #sampler.top_rate .bz-param } | float | `0.2` | goss sampler: fraction of large-gradient rows always kept. Higher retains more of the informative rows goss prioritizes. |
 
 ## bin_mapper

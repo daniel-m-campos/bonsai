@@ -86,6 +86,32 @@ struct GossSampler
     float other_rate_;
 };
 
+// Minimal variance sampling (Ibragimov and Gusev, 2019). A row scores
+// sqrt(grad^2 + reg * hess^2). Each run of 16,384 candidates takes the
+// threshold at which the probabilities min(1, score / threshold) sum to
+// subsample times its length. Position i is kept when the round's RowDraw at
+// its probability has it, and a kept row's grad and hess are divided by that
+// probability, so a sum over the kept rows estimates the sum over the
+// candidates. A subsample of one keeps every candidate unscaled. An mvs_reg
+// of k_reg_from_gradients reads (sum |grad| / sum hess)^2 over the round's
+// candidates. Changing the score, the run length or the draw changes every
+// model fit under it.
+// (invariants: mvs-keeps-by-score-over-threshold-and-weighs-by-its-inverse)
+struct MvsSampler
+{
+    static constexpr float k_reg_from_gradients = -1.0F;
+
+    explicit MvsSampler(Config const &cfg);
+
+    size_t sample(floats_out grad, floats_out hess, std::mt19937 &rng, size_t round,
+                  row_index_view candidates, row_index_out out) const;
+
+  private:
+    float    fraction_;
+    float    reg_;
+    uint32_t seed_;
+};
+
 // What the booster needs to know about a sampler without naming one. Two
 // independent questions, both answered at compile time:
 //

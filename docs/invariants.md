@@ -296,6 +296,30 @@ A multi-target regression grows one tree per target per round from that target's
 
 - enforced by: [`MultiOutputBooster: a K-target fit matches K single-target fits bit for bit`](../tests/unit/test_multi_output_booster.cpp)
 
+### multi-target-mvs-fit-matches-single-target-fits
+
+An MVS draw reads the tree's own gradients and the round's counter draw, so tree k of a K-target round keeps the rows, at the weights, that a single-target fit on column k keeps in that round.
+
+- enforced by: [`MultiOutputBooster: a K-target MVS fit matches K single-target fits`](../tests/unit/test_multi_output_booster.cpp)
+
+### mvs-keeps-by-score-over-threshold-and-weighs-by-its-inverse
+
+Forty rows score 100 and 3,960 score 1 at a subsample of one half, so the threshold is 3960 / (2000 - 40): a row above it is kept whole, and a row below it is kept when the round's RowDraw at score over threshold has its position, with grad and hess divided by that probability.
+
+- enforced by: [`MvsSampler: keeps by score over threshold and weighs by the inverse`](../tests/unit/test_sampler.cpp)
+
+### mvs-kept-sums-estimate-the-candidates-sums
+
+Over 200 rounds the mean kept count is the subsample and the mean kept gradient and hessian sums are the candidates' sums, each within half a percent of the scale it is measured on.
+
+- enforced by: [`MvsSampler: kept sums estimate the sums over the candidates`](../tests/unit/test_sampler.cpp)
+
+### mvs-reg-key-only-when-stated
+
+sampler.mvs_reg is written when a config states one and left out at its default, the value derived from the gradients, so a model of any sampler fit without the knob is the file the releases before the knob wrote, and a file without the key loads as derived.
+
+- enforced by: [`ModelIo: the mvs_reg key is written only when it is stated`](../tests/unit/test_model_io.cpp)
+
 ### perfect-tree-numbering-one-scheme
 
 The flattened node table and ObliviousTree::leaf_for agree on one numbering. The table gives internal node i the children 2i+1 and 2i+2 and appends the leaves after the internals in leaf_table order; leaf_for builds its index by shifting a bit per level, left as 0. Those two must name the same leaf for every root-to-leaf path, or the device epilogue and the host walk read different values out of the same tree. Four sites share the scheme, which is past the count where a normal change reliably updates all of them.
