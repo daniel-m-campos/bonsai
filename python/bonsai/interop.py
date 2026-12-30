@@ -174,23 +174,27 @@ class _Switch:
 
 @dataclasses.dataclass(frozen=True)
 class _When:
-    """The switch value under which a reference library reads a key.
+    """The switch values under which a reference library reads a key.
 
-    Inbound, the key translates only when ``switch`` takes ``value``; under
-    any other value it is dropped, since the library ignores it, or with
-    ``reported`` named as unmappable, since the library reads it there in a
-    way bonsai cannot. Outbound, the switch is written beside the key.
+    Inbound, the key translates only when ``switch`` takes one of
+    ``values``; under any other value it is dropped, since the library
+    ignores it, or with ``reported`` named as unmappable, since the library
+    reads it there in a way bonsai cannot. Outbound, a sole value is written
+    beside the key; among several, the ``switched`` knob writes the one the
+    bonsai selector stands for.
     """
 
     switch: _Switch
-    value: Any
+    values: tuple[Any, ...]
     reported: bool = False
 
     def holds(self, params: Mapping[str, Any]) -> bool:
-        return self.switch.value(params) == str(self.value)
+        return self.switch.value(params) in map(str, self.values)
 
     def pair(self) -> dict[str, Any]:
-        return {self.switch.foreign: self.value}
+        if len(self.values) > 1:
+            return {}
+        return {self.switch.foreign: self.values[0]}
 
 
 class _Knob:
@@ -224,7 +228,7 @@ class _Knob:
     read_under
         The bonsai selector the key is read under; None reads it always.
     when
-        The reference-library switch value the key is read under; None
+        The reference-library switch values the key is read under; None
         reads it always.
     foreign_default
         The reference library's value when the key is unset, where it
@@ -366,6 +370,10 @@ _ROW_SAMPLING: Final = {"dispatch.sampler_name": "bernoulli"}
 _UNDER_SOFTMAX: Final = _ReadUnder("dispatch.objective_name", frozenset({"softmax"}))
 _UNDER_BERNOULLI: Final = _ReadUnder("dispatch.sampler_name", frozenset({"bernoulli"}))
 _UNDER_GOSS: Final = _ReadUnder("dispatch.sampler_name", frozenset({"goss"}))
+_UNDER_MVS: Final = _ReadUnder("dispatch.sampler_name", frozenset({"mvs"}))
+_UNDER_BERNOULLI_OR_MVS: Final = _ReadUnder(
+    "dispatch.sampler_name", frozenset({"bernoulli", "mvs"})
+)
 _UNDER_QUANTILE: Final = _ReadUnder("dispatch.objective_name", frozenset({"quantile"}))
 _UNDER_HUBER: Final = _ReadUnder("dispatch.objective_name", frozenset({"huber"}))
 _UNDER_LEAFWISE: Final = _ReadUnder(
@@ -405,6 +413,12 @@ def _catboost_shrink_default(native: Mapping[str, Any]) -> float | None:
     if not _constrains(native.get("tree.monotone_constraints")):
         return None
     return 0.2 if native.get("booster.model_shrink_mode") == "decreasing" else 0.01
+
+
+def _catboost_subsample_default(native: Mapping[str, Any]) -> float:
+    """The kept fraction CatBoost uses when unset: 0.8 under MVS, 0.66
+    under Bernoulli."""
+    return 0.8 if native.get("dispatch.sampler_name") == "mvs" else 0.66
 
 
 def _uncapped_depth(value: Any) -> int:
@@ -560,8 +574,10 @@ _XGBOOST: Final = _Library(
         # XGBoost has no symmetric-tree policy, so bonsai's levelwise grower
         # is reported as unmappable rather than flattened to depthwise.
         _Knob("dispatch.grower_name", "grow_policy", values=_XGB_GROW_POLICY),
-        _Knob("booster.dart_drop_rate", "rate_drop", when=_When(_XGB_BOOSTER, "dart"), inert=0.0),
-        # The subsample fraction carries bernoulli; XGBoost has no goss.
+        _Knob(
+            "booster.dart_drop_rate", "rate_drop", when=_When(_XGB_BOOSTER, ("dart",)), inert=0.0
+        ),
+        # The subsample fraction carries bernoulli; XGBoost has no goss or mvs.
         _Knob("dispatch.sampler_name", switched=("all_rows", "bernoulli")),
         _Knob(
             "tree.monotone_constraints",
@@ -675,7 +691,7 @@ _LIGHTGBM: Final = _Library(
             "bagging_fraction",
             "subsample",
             read_under=_UNDER_BERNOULLI,
-            when=_When(_LGBM_BAGGING_FREQ, 1),
+            when=_When(_LGBM_BAGGING_FREQ, (1,)),
         ),
         _Knob("sampler.top_rate", "top_rate", read_under=_UNDER_GOSS),
         _Knob("sampler.other_rate", "other_rate", read_under=_UNDER_GOSS),
@@ -704,7 +720,7 @@ _LIGHTGBM: Final = _Library(
         _Knob(
             "booster.dart_drop_rate",
             "drop_rate",
-            when=_When(_LGBM_BOOSTING, "dart"),
+            when=_When(_LGBM_BOOSTING, ("dart",)),
             foreign_default=0.1,
             inert=0.0,
         ),
@@ -777,12 +793,14 @@ _CATBOOST_SHRINK_MODE: Final = _Values(
     },
 )
 
-# CatBoost's MVS and Bayesian bootstraps weight rows by gradient, which no
-# bonsai sampler does, so they raise; Bernoulli is bonsai's uniform draw.
+# Bernoulli is bonsai's uniform draw and MVS its mvs sampler. The Bayesian
+# bootstrap gives every row a random weight, which no bonsai sampler does, so
+# it raises.
 _CATBOOST_BOOTSTRAP: Final = _Switch(
     "bootstrap_type",
     table={
         "Bernoulli": {"dispatch.sampler_name": "bernoulli"},
+        "MVS": {"dispatch.sampler_name": "mvs"},
         "No": {"dispatch.sampler_name": "all_rows"},
     },
     default="MVS",
@@ -814,16 +832,26 @@ _CATBOOST: Final = _Library(
         # rsm samples features per level, tree.feature_fraction per tree, so
         # the same fraction decorrelates differently.
         _Knob("tree.feature_fraction", "rsm", "colsample_bylevel"),
-        # Under CatBoost's default bootstrap subsample is an MVS rate, so
-        # only a Bernoulli one translates; Bernoulli's own default is 0.66.
+        # CatBoost picks an unset bootstrap_type by loss, Bayesian under
+        # MultiClass and MVS under RMSE, so a subsample translates only
+        # beside a stated Bernoulli or MVS.
         _Knob(
             "sampler.subsample",
             "subsample",
-            read_under=_UNDER_BERNOULLI,
-            when=_When(_CATBOOST_BOOTSTRAP, "Bernoulli", reported=True),
-            foreign_default=0.66,
+            read_under=_UNDER_BERNOULLI_OR_MVS,
+            when=_When(_CATBOOST_BOOTSTRAP, ("Bernoulli", "MVS"), reported=True),
+            foreign_default=_catboost_subsample_default,
         ),
-        _Knob("dispatch.sampler_name", switched=("all_rows", "bernoulli")),
+        # bonsai derives the regularizer from the gradients at -1, which
+        # CatBoost refuses and spells by leaving the key unset.
+        _Knob(
+            "sampler.mvs_reg",
+            "mvs_reg",
+            read_under=_UNDER_MVS,
+            when=_When(_CATBOOST_BOOTSTRAP, ("MVS",), reported=True),
+            inert=-1,
+        ),
+        _Knob("dispatch.sampler_name", switched=("all_rows", "bernoulli", "mvs")),
         _Knob("booster.random_seed", "random_seed", "random_state"),
         _Knob("parallel.n_threads", "thread_count", to_native=_all_cores_as_auto),
         # CatBoost's patience is od_wait under od_type="Iter"; the
@@ -1007,9 +1035,12 @@ from_catboost.__doc__ = _doc(
     "crossing over. CatBoost's parametrized losses\n"
     "(``Huber:delta=...``, ``Quantile:alpha=...``) raise: set\n"
     "``dispatch.objective_name`` and the loss parameter by hand.\n"
-    "``subsample`` translates only under ``bootstrap_type='Bernoulli'``, at\n"
-    "CatBoost's 0.66 when unset: CatBoost's default MVS and Bayesian\n"
-    "bootstraps weight rows by gradient, which no bonsai sampler does.\n"
+    "``bootstrap_type='Bernoulli'`` selects the bernoulli sampler and\n"
+    "``'MVS'`` the mvs sampler, with ``subsample`` at CatBoost's 0.66 and 0.8\n"
+    "when unset; ``mvs_reg`` translates under ``'MVS'``, and unset stays\n"
+    "derived from the gradients. Without a stated ``bootstrap_type`` both\n"
+    "keys raise, and ``'Bayesian'``, which no bonsai sampler does, always\n"
+    "raises.\n"
     "A ``model_shrink_rate`` above 0 sets ``booster.model_shrink_init``,\n"
     "since CatBoost scales the initial score with the trees. Under a\n"
     "``monotone_constraints`` that constrains a feature, an unset rate\n"
@@ -1035,7 +1066,7 @@ to_xgboost.__doc__ = _doc(
     "under leafwise growth or ``sampler.subsample`` under the bernoulli\n"
     "sampler, is left out elsewhere, since bonsai ignores it there. DART\n"
     "goes out with ``booster='dart'``, the switch that turns ``rate_drop``\n"
-    "on, and the goss sampler, which XGBoost lacks, raises.",
+    "on, and the goss and mvs samplers, which XGBoost lacks, raise.",
     call='[("tree.lambda_l2", 2.0)]',
     result="{'reg_lambda': 2.0}",
 )
@@ -1052,9 +1083,10 @@ to_lightgbm.__doc__ = _doc(
     _LIGHTGBM,
     notes="The bernoulli sampler goes out with ``bagging_freq=1`` and DART with\n"
     "``boosting='dart'``, the switches that turn their rates on. The goss\n"
-    "sampler goes out as ``data_sample_strategy='goss'``. The quantile and\n"
-    "huber objectives carry their parameter as ``alpha``, stated or at\n"
-    "bonsai's default, since LightGBM's own default is 0.9.",
+    "sampler goes out as ``data_sample_strategy='goss'``, and the mvs\n"
+    "sampler, which LightGBM lacks, raises. The quantile and huber\n"
+    "objectives carry their parameter as ``alpha``, stated or at bonsai's\n"
+    "default, since LightGBM's own default is 0.9.",
     call='[("tree.max_leaves", 63)]',
     result="{'num_leaves': 63}",
 )
@@ -1073,12 +1105,14 @@ to_catboost.__doc__ = _doc(
     "``border_count`` counts splits, not bins. bonsai's ``huber`` and\n"
     "``quantile`` objectives raise, since their CatBoost spellings carry a\n"
     "parameter. The bernoulli sampler goes out as\n"
-    "``bootstrap_type='Bernoulli'`` and all_rows as ``'No'``; the goss\n"
-    "sampler, which CatBoost lacks, raises. A ``booster.model_shrink_rate``\n"
-    "above 0 goes out only with ``booster.model_shrink_init=True``, the one\n"
-    "form CatBoost has, and raises otherwise. Under a monotone constraint an\n"
-    "unset rate goes out as ``model_shrink_rate=0.0``, since CatBoost would\n"
-    "set 0.01 by itself.",
+    "``bootstrap_type='Bernoulli'``, mvs as ``'MVS'`` and all_rows as\n"
+    "``'No'``; the goss sampler, which CatBoost lacks, raises.\n"
+    "``sampler.mvs_reg`` goes out as ``mvs_reg`` unless it is -1, bonsai's\n"
+    "derived value, which CatBoost spells by leaving the key unset. A\n"
+    "``booster.model_shrink_rate`` above 0 goes out only with\n"
+    "``booster.model_shrink_init=True``, the one form CatBoost has, and\n"
+    "raises otherwise. Under a monotone constraint an unset rate goes out as\n"
+    "``model_shrink_rate=0.0``, since CatBoost would set 0.01 by itself.",
     call='[("bin_mapper.max_bin", 255)]',
     result="{'border_count': 254}",
 )
@@ -1109,9 +1143,10 @@ def _from_library(lib: _Library, params: Mapping[str, Any], strict: bool) -> Par
         else:
             unmappable.append(key)
     translated = translation.resolved()
-    unmappable += _drop_unread(translation.read, translated, stated)
+    unread = _drop_unread(translation.read, translated, stated)
     _fill_foreign_defaults(lib, stated, translated)
-    _reject_unmappable(unmappable, strict, lib.name, "bonsai")
+    hint = _unstated_switch_hint(translation.read, unread, stated)
+    _reject_unmappable(unmappable + unread, strict, lib.name, "bonsai", hint)
     return Params.from_dict(translated)
 
 
@@ -1160,6 +1195,23 @@ def _drop_unread(
         if len(dropped) == len(candidates) and binding:
             unread.append(key)
     return unread
+
+
+def _unstated_switch_hint(
+    read: Mapping[str, list[_Knob]], unread: list[str], stated: Mapping[str, Any]
+) -> str:
+    """The advice to state each switch that ``unread`` keys were read under
+    at its default alone; empty where there is none."""
+    switched: dict[str, list[str]] = {}
+    for key in unread:
+        for knob in read[key]:
+            if knob.when is None or any(s in stated for s in knob.when.switch.spellings):
+                continue
+            switched.setdefault(knob.when.switch.foreign, []).append(key)
+    return "".join(
+        f" Without an explicit {switch} they have none: state it to translate {sorted(keys)}."
+        for switch, keys in switched.items()
+    )
 
 
 def _fill_foreign_defaults(lib: _Library, stated: Mapping[str, Any], translated: dict[str, Any]):
@@ -1221,12 +1273,12 @@ def _bonsai_defaults(lib: _Library, items: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _reject_unmappable(keys: list[str], strict: bool, source: str, target: str):
+def _reject_unmappable(keys: list[str], strict: bool, source: str, target: str, hint: str = ""):
     """Under ``strict``, one error naming every key that did not translate."""
     if not keys or not strict:
         return
     raise ValueError(
         f"{len(keys)} {source} parameter(s) have no {target} counterpart: "
         f"{sorted(keys)}. Pass strict=False to drop them, or set the "
-        f"{target} key yourself."
+        f"{target} key yourself.{hint}"
     )

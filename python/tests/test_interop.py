@@ -270,11 +270,39 @@ def test_from_catboost_reads_a_bernoulli_bootstrap(stated, rate):
     assert out["sampler.subsample"] == rate
 
 
-def test_from_catboost_reports_a_subsample_outside_bernoulli():
-    with pytest.raises(ValueError, match="subsample"):
-        interop.from_catboost({"subsample": 0.7})
-    with pytest.raises(ValueError, match=r"bootstrap_type value 'MVS'.*accepted values"):
-        interop.from_catboost({"bootstrap_type": "MVS", "subsample": 0.7}, strict=False)
+@pytest.mark.parametrize(
+    ("stated", "native"),
+    [
+        ({}, {"sampler.subsample": 0.8}),
+        ({"subsample": 0.6}, {"sampler.subsample": 0.6}),
+        ({"mvs_reg": 0.1}, {"sampler.subsample": 0.8, "sampler.mvs_reg": 0.1}),
+        ({"mvs_reg": 0.0}, {"sampler.subsample": 0.8, "sampler.mvs_reg": 0.0}),
+    ],
+)
+def test_from_catboost_reads_an_mvs_bootstrap(stated, native):
+    out = interop.from_catboost({"bootstrap_type": "MVS", **stated}).to_dict()
+    assert out == {**LEVELWISE, "dispatch.sampler_name": "mvs", **native}
+
+
+@pytest.mark.parametrize("stated", [{"subsample": 0.7}, {"mvs_reg": 0.1}])
+def test_from_catboost_asks_for_the_bootstrap_type_a_sampling_key_needs(stated):
+    with pytest.raises(ValueError, match=r"explicit bootstrap_type") as excinfo:
+        interop.from_catboost(stated)
+    assert next(iter(stated)) in str(excinfo.value)
+    assert interop.from_catboost(stated, strict=False).to_dict() == LEVELWISE
+
+
+@pytest.mark.parametrize(
+    ("bootstrap", "key"), [("No", "subsample"), ("No", "mvs_reg"), ("Bernoulli", "mvs_reg")]
+)
+def test_from_catboost_reports_a_sampling_key_its_bootstrap_lacks(bootstrap, key):
+    with pytest.raises(ValueError, match=key):
+        interop.from_catboost({"bootstrap_type": bootstrap, key: 0.5})
+
+
+def test_from_catboost_refuses_the_bayesian_bootstrap():
+    with pytest.raises(ValueError, match=r"bootstrap_type value 'Bayesian'.*accepted values"):
+        interop.from_catboost({"bootstrap_type": "Bayesian"}, strict=False)
 
 
 def test_from_catboost_rejects_a_parametrized_loss():
@@ -341,10 +369,18 @@ def test_to_xgboost_turns_dart_on_with_its_drop_rate():
     assert interop.to_xgboost({"booster.dart_drop_rate": 0.0}) == {}
 
 
-@pytest.mark.parametrize("translate", [interop.to_xgboost, interop.to_catboost])
-def test_to_library_refuses_a_sampler_it_lacks(translate):
+@pytest.mark.parametrize(
+    ("translate", "sampler"),
+    [
+        (interop.to_xgboost, "goss"),
+        (interop.to_catboost, "goss"),
+        (interop.to_xgboost, "mvs"),
+        (interop.to_lightgbm, "mvs"),
+    ],
+)
+def test_to_library_refuses_a_sampler_it_lacks(translate, sampler):
     with pytest.raises(ValueError, match=r"dispatch\.sampler_name"):
-        translate({"dispatch.sampler_name": "goss"})
+        translate({"dispatch.sampler_name": sampler})
 
 
 def test_to_xgboost_strict_names_every_unmappable_key():
@@ -435,6 +471,26 @@ def test_to_catboost_leaves_disabled_early_stopping_unset():
 def test_to_catboost_draws_bernoulli_rows(stated, rate):
     out = interop.to_catboost({"dispatch.sampler_name": "bernoulli", **stated})
     assert out == {"bootstrap_type": "Bernoulli", "subsample": rate}
+
+
+@pytest.mark.parametrize(
+    ("stated", "foreign"),
+    [
+        ({"sampler.subsample": 0.5}, {"subsample": 0.5}),
+        ({}, {"subsample": 1.0}),
+        ({"sampler.subsample": 0.5, "sampler.mvs_reg": -1.0}, {"subsample": 0.5}),
+        ({"sampler.subsample": 0.5, "sampler.mvs_reg": 0.2}, {"subsample": 0.5, "mvs_reg": 0.2}),
+        ({"sampler.subsample": 0.5, "sampler.mvs_reg": 0.0}, {"subsample": 0.5, "mvs_reg": 0.0}),
+    ],
+)
+def test_to_catboost_draws_mvs_rows(stated, foreign):
+    out = interop.to_catboost({"dispatch.sampler_name": "mvs", **stated})
+    assert out == {"bootstrap_type": "MVS", **foreign}
+
+
+def test_to_catboost_drops_an_mvs_reg_the_sampler_never_reads():
+    out = interop.to_catboost({"dispatch.sampler_name": "all_rows", "sampler.mvs_reg": 0.2})
+    assert out == {"bootstrap_type": "No"}
 
 
 def test_to_catboost_samples_no_rows_under_all_rows():
@@ -615,6 +671,26 @@ def test_round_trip_preserves_the_shared_knobs():
 def test_round_trip_survives_the_catboost_fencepost():
     p = interop.from_catboost({"border_count": 254, "grow_policy": "SymmetricTree"})
     assert interop.to_catboost(p) == {"border_count": 254, "grow_policy": "SymmetricTree"}
+
+
+@pytest.mark.parametrize("regularizer", [{}, {"mvs_reg": 0.1}])
+def test_round_trip_keeps_an_mvs_bootstrap(regularizer):
+    original = {"bootstrap_type": "MVS", "subsample": 0.6, **regularizer}
+    out = interop.to_catboost(interop.from_catboost(original))
+    assert out == {**original, "grow_policy": "SymmetricTree"}
+
+
+@pytest.mark.parametrize("bootstrap", ["Bernoulli", "MVS"])
+def test_the_translated_subsample_is_the_one_catboost_resolves(bootstrap):
+    """Pins the CatBoost defaults the table encodes against the installed package."""
+    catboost = pytest.importorskip("catboost")
+    x = np.random.default_rng(0).standard_normal((200, 3))
+    model = catboost.CatBoostRegressor(
+        iterations=2, verbose=0, allow_writing_files=False, bootstrap_type=bootstrap
+    ).fit(x, x[:, 0])
+    resolved = model.get_all_params()["subsample"]
+    translated = interop.from_catboost({"bootstrap_type": bootstrap}).to_dict()
+    assert translated["sampler.subsample"] == pytest.approx(resolved, rel=1e-6)
 
 
 def test_every_native_key_is_reachable_from_the_reverse_index():
