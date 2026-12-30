@@ -814,6 +814,19 @@ TEST_CASE("MvsSampler: a repeated candidate weighs like its materialized copies"
     }
 }
 
+TEST_CASE("MvsSampler: a round's draw carries the seed, the round and the knobs",
+          "[sampler][mvs]")
+{
+    Config const cfg  = mvs_cfg(0.3F, 0.5F);
+    auto const   draw = MvsSampler{cfg}.draw(9);
+    REQUIRE(draw.has_value());
+    CHECK(draw->seed == cfg.booster_config.random_seed);
+    CHECK(draw->round == 9);
+    CHECK(draw->fraction == 0.3F);
+    CHECK(draw->reg == 0.5F);
+    CHECK_FALSE(MvsSampler{mvs_cfg(1.0F, 0.5F)}.draw(9).has_value());
+}
+
 TEST_CASE("MvsSampler: an invalid subsample or mvs_reg throws ConfigError",
           "[sampler][mvs][ctor]")
 {
@@ -846,6 +859,11 @@ static_assert(RowDrawSampler<BernoulliSampler>);
 static_assert(sampler_traits<MvsSampler>::reads_gradients,
               "MVS scores a row by its gradient, so the host must have them");
 static_assert(!sampler_traits<MvsSampler>::copies_view_verbatim);
+static_assert(DrawSampler<MvsSampler, MvsDraw>);
+static_assert(resident_sampler<AllRowsSampler> && resident_sampler<BernoulliSampler> &&
+                  resident_sampler<MvsSampler> && !resident_sampler<GossSampler>,
+              "a round stays on the device under a sampler that never reads "
+              "gradients or whose draw the device evaluates, and GOSS is neither");
 static_assert(
     !RowDrawSampler<AllRowsSampler> && !RowDrawSampler<GossSampler> &&
         !RowDrawSampler<MvsSampler>,

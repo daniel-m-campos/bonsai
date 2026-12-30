@@ -52,6 +52,7 @@ bool draws_by_counter(std::string const &generator)
 }
 
 constexpr size_t k_draw_chunk = 16384;
+static_assert(k_draw_chunk == MvsDraw::k_run_rows);
 
 size_t keep_chunk(RowDraw const &draw, row_index_view candidates, size_t first,
                   row_index_out out)
@@ -310,12 +311,6 @@ struct CandidateSurvey
     double abs_grad           = 0.0;
     double hess               = 0.0;
     bool   strictly_ascending = true;
-
-    double reg() const
-    {
-        double const leaf_scale = hess > 0.0 ? abs_grad / hess : 0.0;
-        return leaf_scale * leaf_scale;
-    }
 };
 
 CandidateSurvey survey_chunk(floats_view grad, floats_view hess,
@@ -352,13 +347,6 @@ CandidateSurvey survey_candidates(floats_view grad, floats_view hess,
         whole.strictly_ascending = whole.strictly_ascending && chunk.strictly_ascending;
     }
     return whole;
-}
-
-float score_of(float grad, float hess, double reg)
-{
-    double const g = grad;
-    double const h = hess;
-    return static_cast<float>(std::sqrt((g * g) + (reg * h * h)));
 }
 
 double threshold_of(std::span<float const> ascending, double kept_target)
@@ -419,20 +407,13 @@ void sort_ascending(std::vector<float> &scores)
     }
 }
 
-float keep_probability(float score, double threshold)
-{
-    return score < threshold ? static_cast<float>(score / threshold) : 1.0F;
-}
-
 struct MvsRound
 {
     floats_view    grad;
     floats_view    hess;
     row_index_view candidates;
+    MvsDraw        draw;
     double         reg;
-    double         fraction;
-    uint32_t       seed;
-    size_t         round;
 
     size_t keep_chunk(size_t first, std::span<float> weights, row_index_out out) const
     {
@@ -441,22 +422,21 @@ struct MvsRound
         for (size_t position = first; position < last; ++position)
         {
             row_id_t const r            = candidates[position];
-            weights[position]           = score_of(grad[r], hess[r], reg);
+            weights[position]           = MvsDraw::score(grad[r], hess[r], reg);
             ascending[position - first] = weights[position];
         }
         sort_ascending(ascending);
         double const threshold =
-            threshold_of(ascending, fraction * static_cast<double>(ascending.size()));
+            threshold_of(ascending, static_cast<double>(draw.fraction) *
+                                        static_cast<double>(ascending.size()));
 
         size_t write = first;
         for (size_t position = first; position < last; ++position)
         {
-            float const p = keep_probability(weights[position], threshold);
-            bool const  kept =
-                RowDraw::of(seed, round, p).has(static_cast<uint32_t>(position));
-            out[write] = candidates[position];
-            write += kept ? 1U : 0U;
-            weights[position] = kept ? 1.0F / p : 0.0F;
+            weights[position] = draw.weight_at(static_cast<uint32_t>(position),
+                                               weights[position], threshold);
+            out[write]        = candidates[position];
+            write += weights[position] != 0.0F ? 1U : 0U;
         }
         return write - first;
     }
@@ -513,25 +493,38 @@ MvsSampler::MvsSampler(Config const &cfg)
 {
 }
 
+std::optional<MvsDraw> MvsSampler::draw(size_t round) const
+{
+    if (fraction_ >= 1.0F)
+    {
+        return std::nullopt;
+    }
+    return MvsDraw{.seed     = seed_,
+                   .round    = static_cast<uint32_t>(round),
+                   .fraction = fraction_,
+                   .reg      = reg_};
+}
+
 size_t MvsSampler::sample(floats_out grad, floats_out hess, std::mt19937 & /*rng*/,
                           size_t round, row_index_view candidates,
                           row_index_out out) const
 {
-    if (fraction_ >= 1.0F)
+    auto const drawn_round = draw(round);
+    if (!drawn_round)
     {
         std::ranges::copy(candidates, out.begin());
         return candidates.size();
     }
     CandidateSurvey const survey = survey_candidates(grad, hess, candidates);
-    MvsRound const        drawn{.grad       = grad,
-                                .hess       = hess,
-                                .candidates = candidates,
-                                .reg        = reg_ < 0.0F ? survey.reg() : reg_,
-                                .fraction   = fraction_,
-                                .seed       = seed_,
-                                .round      = round};
-    std::vector<float>    row_weights(candidates.size());
-    size_t const          n_selected =
+    MvsRound const        drawn{
+               .grad       = grad,
+               .hess       = hess,
+               .candidates = candidates,
+               .draw       = *drawn_round,
+               .reg = reg_ < 0.0F ? MvsDraw::hessian_weight_from(survey.abs_grad, survey.hess)
+                                  : reg_};
+    std::vector<float> row_weights(candidates.size());
+    size_t const       n_selected =
         keep_by_chunk(candidates.size(), out, [&](size_t first)
                       { return drawn.keep_chunk(first, row_weights, out); });
     if (survey.strictly_ascending)
