@@ -274,18 +274,18 @@ struct RowShape
 // A row list plus its shape: the grow seam's one argument. Converts from a
 // bare span so "just these rows, assume nothing" stays a one-liner.
 //
-// A selection built from a RowDraw states the list as the plane rows the draw
+// A selection built from a draw states the list as the plane rows the draw
 // keeps and carries no ids. Only an engine that stages rows itself and scores
 // the rows outside the draw can take one, so the booster makes one in a
 // resident round alone and the device refuses it otherwise
 // (invariants: device-row-draw-keeps-the-host-rows).
 struct RowSelection
 {
-    row_index_view         rows  = {};
-    RowShape               shape = {};
-    std::optional<RowDraw> draw  = {};
+    row_index_view rows  = {};
+    RowShape       shape = {};
+    AnyRowDraw     draw  = {};
 
-    static RowSelection of(RowDraw const &draw)
+    template <typename Draw> static RowSelection of(Draw const &draw)
     {
         RowSelection selection;
         selection.draw = draw;

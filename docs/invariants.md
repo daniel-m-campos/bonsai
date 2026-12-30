@@ -92,6 +92,12 @@ MAE, Huber and Quantile replace each leaf with a statistic of its residuals afte
 
 - enforced by: [`ResidentRenewal: renewed leaves match the host on every plane`](../tests/unit/test_cuda_resident.cpp)
 
+### device-mvs-draw-weighs-as-the-host-sampler
+
+One tree from zero scores under the squared loss: the device derives the gradient -y its host twin is handed. A device that scores, thresholds, draws and weighs a row as MvsSampler does therefore grows the tree a grower grows from the sampler's own rows and weighted gradients, over three runs with a partial last one, a derived and a stated mvs_reg, and a subsample that keeps most rows whole and one that keeps few.
+
+- enforced by: [`CudaGrowers: a device MVS draw weighs as the host sampler`](../tests/unit/test_cuda_resident.cpp)
+
 ### device-objective-formula-matches-host
 
 The device gradient and hessian kernels must stay numerically identical to src/objective.cpp's host formulas. Device-resident training reads them every round with no host cross-check, so a divergence shows up only as a quality difference. This suite is the cross-check: MSE, LogLoss and Poisson, on both the depthwise and levelwise planes, against the same fit with the host objective forced; the renewal objectives have their own pin below.
@@ -499,7 +505,7 @@ The cuda growers are registered in every build; without a device, construction a
 
 ### resident-objective-eligibility
 
-The device-resident objective arms for MSE, LogLoss, Poisson, MAE, Huber and Quantile with no DART and a sampler that never reads gradient values; everything else takes the host path. Each arms weighted or not; a weighted MAE, Huber or Quantile fit renews its leaves on the device by the host's weighted rule over fixed-point weights scaled per leaf, so its selection equals the host's wherever each weight is exact on that grid. A renewal fit takes the host path when an oblivious tree is under a monotone constraint (its leaf table is reprojected on the host). `BONSAI_HOST_OBJECTIVE=1` forces the host path. A K-target regression fit arms under the same rules, once with the whole label and score blocks, and grows tree k from the device's column k.
+The device-resident objective arms for MSE, LogLoss, Poisson, MAE, Huber and Quantile with no DART and a sampler that never reads gradient values or whose draw the device evaluates (MVS, over a whole plane); everything else takes the host path. Each arms weighted or not; a weighted MAE, Huber or Quantile fit renews its leaves on the device by the host's weighted rule over fixed-point weights scaled per leaf, so its selection equals the host's wherever each weight is exact on that grid. A renewal fit takes the host path when an oblivious tree is under a monotone constraint (its leaf table is reprojected on the host). `BONSAI_HOST_OBJECTIVE=1` forces the host path. A K-target regression fit arms under the same rules, once with the whole label and score blocks, and grows tree k from the device's column k.
 
 - code: `include/bonsai/booster.hpp` : `resident_begin`
 - code: `include/bonsai/multi_output_booster.hpp` : `try_resident_round`

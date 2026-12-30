@@ -80,6 +80,10 @@ struct CudaDeviceContext
         DeviceBuffer<float2>  gh;
         DeviceBuffer<uint2>   absmax;
         DeviceBuffer<GhQuant> quant;
+        DeviceBuffer<double2> run_sums;
+        DeviceBuffer<double>  derived_reg;
+        DeviceBuffer<float>   row_weights;
+        bool                  weighted_by_draw = false;
     };
 
     struct LevelPipeline
@@ -410,13 +414,14 @@ struct CudaDeviceContext
                            hist_int_t *out, uint32_t const *slots);
     bool       lists_whole_plane(SplitInput const &root) const;
     uint32_t   stage_root_rows(SplitInput const &root, bool identity);
+    void       require_resident_for_a_draw() const;
     uint32_t   stage_drawn_rows(RowDraw const &draw);
-    uint32_t   stage_root_rows(SplitInput const             &root,
-                               std::optional<RowDraw> const &draw);
+    uint32_t   stage_drawn_rows(MvsDraw const &draw);
+    uint32_t   stage_root_rows(SplitInput const &root, AnyRowDraw const &draw);
     void       begin_tree(Dataset const &ds, floats_view grad, floats_view hess);
     void       begin_root(Dataset const &ds, floats_view grad, floats_view hess,
                           SplitInput &root, std::span<feature_id_t const> selected,
-                          std::optional<RowDraw> const &draw);
+                          AnyRowDraw const &draw);
     void       stamp_leaves(std::span<CudaHistogramEngine::LeafStamp const> stamps);
     void       partition_level(Dataset const                                    &ds,
                                std::span<CudaHistogramEngine::PartitionOp const> ops,
@@ -437,7 +442,7 @@ struct CudaDeviceContext
     void leaf_begin_root(Dataset const &ds, TreeConfig const &config, floats_view grad,
                          floats_view hess, SplitInput &root,
                          std::span<feature_id_t const> selected,
-                         std::optional<RowDraw> const &draw);
+                         AnyRowDraw const             &draw);
     CudaHistogramEngine::LeafRound
          leaf_split(Dataset const &ds, CudaHistogramEngine::LeafPartOp const &op);
     void leaf_enqueue_fill(Dataset const &ds, bool in_b, uint32_t max_rows);

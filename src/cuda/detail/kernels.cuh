@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cuda.h>
+#include <limits>
 
 #include <vector_types.h>
 
@@ -832,7 +833,18 @@ struct DrawMasks
     uint32_t mine;
 };
 
-inline __device__ DrawMasks draw_masks(RowDraw const &draw, PartLane const &pl,
+struct KeptRows
+{
+    float const *weights;
+
+    constexpr bool has(uint32_t row) const
+    {
+        return weights[row] != 0.0F;
+    }
+};
+
+template <typename Draw>
+inline __device__ DrawMasks draw_masks(Draw const &draw, PartLane const &pl,
                                        uint32_t n_rows)
 {
     DrawMasks m{};
@@ -847,8 +859,9 @@ inline __device__ DrawMasks draw_masks(RowDraw const &draw, PartLane const &pl,
     return m;
 }
 
+template <typename Draw>
 __global__ void __launch_bounds__(k_part_block)
-    draw_count_kernel(RowDraw draw, uint32_t n_rows, uint32_t *chunk_kept)
+    draw_count_kernel(Draw draw, uint32_t n_rows, uint32_t *chunk_kept)
 {
     __shared__ PartShared sh;
     PartLane const        pl = part_lane(blockIdx.x);
@@ -860,8 +873,9 @@ __global__ void __launch_bounds__(k_part_block)
     }
 }
 
+template <typename Draw>
 __global__ void __launch_bounds__(k_part_block)
-    draw_write_kernel(RowDraw draw, uint32_t n_rows, uint32_t const *chunk_before,
+    draw_write_kernel(Draw draw, uint32_t n_rows, uint32_t const *chunk_before,
                       uint32_t *rows_out)
 {
     __shared__ PartShared sh;
@@ -881,7 +895,8 @@ __global__ void __launch_bounds__(k_part_block)
                       });
 }
 
-inline uint32_t draw_rows(RowDraw const &draw, uint32_t n_rows,
+template <typename Draw>
+inline uint32_t draw_rows(Draw const &draw, uint32_t n_rows,
                           Staged<uint32_t> &chunk_kept, uint32_t *rows_out)
 {
     if (n_rows == 0)
@@ -890,8 +905,8 @@ inline uint32_t draw_rows(RowDraw const &draw, uint32_t n_rows,
     }
     uint32_t const n_chunks = (n_rows + k_part_chunk - 1) / k_part_chunk;
     chunk_kept.reserve(n_chunks);
-    draw_count_kernel<<<dim3(n_chunks), dim3(k_part_block)>>>(draw, n_rows,
-                                                              chunk_kept.device());
+    draw_count_kernel<Draw>
+        <<<dim3(n_chunks), dim3(k_part_block)>>>(draw, n_rows, chunk_kept.device());
     check(cudaGetLastError(), "draw count launch");
     chunk_kept.fetch(n_chunks);
     uint32_t n_kept = 0;
@@ -902,10 +917,148 @@ inline uint32_t draw_rows(RowDraw const &draw, uint32_t n_rows,
         kept = before;
     }
     chunk_kept.sync();
-    draw_write_kernel<<<dim3(n_chunks), dim3(k_part_block)>>>(
+    draw_write_kernel<Draw><<<dim3(n_chunks), dim3(k_part_block)>>>(
         draw, n_rows, chunk_kept.device(), rows_out);
     check(cudaGetLastError(), "draw write launch");
     return n_kept;
+}
+
+constexpr uint32_t k_mvs_block = 256;
+
+struct RunRows
+{
+    uint32_t first, last;
+};
+
+inline __device__ RunRows run_rows(uint32_t n_rows)
+{
+    uint32_t const first = blockIdx.x * MvsDraw::k_run_rows;
+    return {.first = first, .last = min(n_rows, first + MvsDraw::k_run_rows)};
+}
+
+template <typename T> inline __device__ T block_total(T *shared, T mine)
+{
+    shared[threadIdx.x] = mine;
+    __syncthreads();
+    for (uint32_t half = blockDim.x / 2; half > 0; half >>= 1U)
+    {
+        if (threadIdx.x < half)
+        {
+            shared[threadIdx.x] += shared[threadIdx.x + half];
+        }
+        __syncthreads();
+    }
+    T const total = shared[0];
+    __syncthreads();
+    return total;
+}
+
+__global__ void __launch_bounds__(k_mvs_block)
+    mvs_run_sums_kernel(float2 const *gh, uint32_t n_rows, double2 *run_sums)
+{
+    __shared__ double shared[k_mvs_block];
+    RunRows const     run      = run_rows(n_rows);
+    double            abs_grad = 0.0;
+    double            hess     = 0.0;
+    for (uint32_t row = run.first + threadIdx.x; row < run.last; row += blockDim.x)
+    {
+        abs_grad += fabs(static_cast<double>(gh[row].x));
+        hess += static_cast<double>(gh[row].y);
+    }
+    double const run_abs_grad = block_total(shared, abs_grad);
+    double const run_hess     = block_total(shared, hess);
+    if (threadIdx.x == 0)
+    {
+        run_sums[blockIdx.x] = {run_abs_grad, run_hess};
+    }
+}
+
+__global__ void mvs_reg_kernel(double2 const *run_sums, uint32_t n_runs, double *reg)
+{
+    double abs_grad = 0.0;
+    double hess     = 0.0;
+    for (uint32_t run = 0; run < n_runs; ++run)
+    {
+        abs_grad += run_sums[run].x;
+        hess += run_sums[run].y;
+    }
+    *reg = MvsDraw::hessian_weight_from(abs_grad, hess);
+}
+
+__global__ void __launch_bounds__(k_mvs_block)
+    mvs_weigh_kernel(MvsDraw draw, double const *derived_reg, uint32_t n_rows,
+                     float2 *gh, float *weights)
+{
+    __shared__ double   below_sums[k_mvs_block];
+    __shared__ uint32_t above_counts[k_mvs_block];
+    RunRows const       run = run_rows(n_rows);
+    double const reg = draw.reg < 0.0F ? *derived_reg : static_cast<double>(draw.reg);
+    double const kept_target =
+        static_cast<double>(draw.fraction) * static_cast<double>(run.last - run.first);
+
+    double score_sum = 0.0;
+    for (uint32_t row = run.first + threadIdx.x; row < run.last; row += blockDim.x)
+    {
+        weights[row] = MvsDraw::score(gh[row].x, gh[row].y, reg);
+        score_sum += static_cast<double>(weights[row]);
+    }
+    double   threshold = block_total(below_sums, score_sum) / kept_target;
+    uint32_t n_above   = 0;
+    for (;;)
+    {
+        double   below_sum = 0.0;
+        uint32_t above     = 0;
+        for (uint32_t row = run.first + threadIdx.x; row < run.last; row += blockDim.x)
+        {
+            if (weights[row] > threshold)
+            {
+                ++above;
+            }
+            else
+            {
+                below_sum += static_cast<double>(weights[row]);
+            }
+        }
+        double const   run_below = block_total(below_sums, below_sum);
+        uint32_t const run_above = block_total(above_counts, above);
+        if (run_above <= n_above || kept_target <= static_cast<double>(run_above))
+        {
+            break;
+        }
+        n_above   = run_above;
+        threshold = run_below / (kept_target - static_cast<double>(run_above));
+    }
+
+    for (uint32_t row = run.first + threadIdx.x; row < run.last; row += blockDim.x)
+    {
+        float const weight = draw.weight_at(row, weights[row], threshold);
+        weights[row]       = weight;
+        if (weight != 0.0F)
+        {
+            gh[row].x *= weight;
+            gh[row].y *= weight;
+        }
+    }
+}
+
+inline void weigh_rows(MvsDraw const &draw, uint32_t n_rows, float2 *gh,
+                       DeviceBuffer<double2> &run_sums, DeviceBuffer<double> &reg,
+                       float *weights)
+{
+    uint32_t const n_runs = (n_rows + MvsDraw::k_run_rows - 1) / MvsDraw::k_run_rows;
+    reg.reserve(1);
+    if (draw.reg < 0.0F)
+    {
+        run_sums.reserve(n_runs);
+        mvs_run_sums_kernel<<<dim3(n_runs), dim3(k_mvs_block)>>>(gh, n_rows,
+                                                                 run_sums.data());
+        check(cudaGetLastError(), "mvs run sums launch");
+        mvs_reg_kernel<<<dim3(1), dim3(1)>>>(run_sums.data(), n_runs, reg.data());
+        check(cudaGetLastError(), "mvs reg launch");
+    }
+    mvs_weigh_kernel<<<dim3(n_runs), dim3(k_mvs_block)>>>(draw, reg.data(), n_rows, gh,
+                                                          weights);
+    check(cudaGetLastError(), "mvs weigh launch");
 }
 
 __global__ void stamp_kernel(uint32_t const *rows, PartOpDev const *segs,

@@ -1364,6 +1364,106 @@ TEMPLATE_TEST_CASE("CudaGrowers: a fit drawn on the device is its host-drawn twi
     REQUIRE(fit(false) == fit(true));
 }
 
+// INVARIANT: device-mvs-draw-weighs-as-the-host-sampler
+// One tree from zero scores under the squared loss: the device derives the
+// gradient -y its host twin is handed. A device that scores, thresholds,
+// draws and weighs a row as MvsSampler does therefore grows the tree a grower
+// grows from the sampler's own rows and weighted gradients, over three runs
+// with a partial last one, a derived and a stated mvs_reg, and a subsample
+// that keeps most rows whole and one that keeps few.
+TEMPLATE_TEST_CASE("CudaGrowers: a device MVS draw weighs as the host sampler",
+                   "[cuda][resident][invariant]", CudaDepthwiseGrower,
+                   CudaObliviousGrower, CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a device MVS draw needs a usable CUDA device");
+    constexpr size_t k_round     = 3;
+    constexpr float  k_tolerance = 1e-5F;
+    auto const       data        = make_regression(40000, 6, 151);
+    Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
+    cfg.sampler.subsample = GENERATE(0.6F, 0.05F);
+    cfg.sampler.mvs_reg   = GENERATE(MvsSampler::k_reg_from_gradients, 0.5F);
+    MvsSampler const sampler{cfg};
+    auto const       tree_predictions = [&](auto const &tree)
+    {
+        std::vector<float> out(data.n_rows, 0.0F);
+        tree.predict(data.view(), out);
+        return out;
+    };
+
+    std::vector<float> grad(data.n_rows);
+    std::ranges::transform(data.y, grad.begin(), [](float label) { return -label; });
+    std::vector<float>    hess(data.n_rows, 1.0F);
+    std::vector<row_id_t> plane(data.n_rows);
+    std::iota(plane.begin(), plane.end(), row_id_t{0});
+    std::vector<row_id_t> rows(data.n_rows);
+    std::mt19937          rng(0);
+    rows.resize(sampler.sample(grad, hess, rng, k_round, plane, rows));
+    TestType   host_grower{cfg.tree_config};
+    auto const host = tree_predictions(
+        host_grower.grow(data.built.ds, grad, hess, RowSelection{rows}).tree);
+
+    TestType           grower{cfg.tree_config};
+    std::vector<float> scores(data.n_rows, 0.0F);
+    REQUIRE(grower.resident_begin(data.built.ds, DeviceMse{},
+                                  std::span<float const>{scores}, 0.1F));
+    auto const drawn =
+        tree_predictions(grower
+                             .grow(data.built.ds, floats_view{}, floats_view{},
+                                   RowSelection::of(*sampler.draw(k_round)))
+                             .tree);
+    grower.resident_end(scores);
+
+    CAPTURE(rows.size(), max_abs_diff(host, drawn));
+    REQUIRE(max_abs_diff(host, drawn) < k_tolerance);
+    REQUIRE(std::ranges::any_of(drawn, [](float value) { return value != 0.0F; }));
+}
+
+// The booster's half: an MVS fit whose objective the device holds is drawn
+// there, gives one model under its seed, and matches the fit whose objective
+// and draw the host runs to the tolerance the all-rows twins hold, under a
+// Newton objective with weights and a monotone constraint, a hessian that is
+// not one, and a renewal. With the device draw forced off the round is that
+// host round itself.
+TEMPLATE_TEST_CASE(
+    "CudaGrowers: an MVS fit drawn on the device repeats and tracks its host round",
+    "[cuda][resident][fit]", CudaDepthwiseGrower, CudaObliviousGrower,
+    CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a device MVS draw needs a usable CUDA device");
+    Config cfg = std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
+    cfg.dispatch.sampler_name = "mvs";
+    cfg.sampler.subsample     = 0.7F;
+    SECTION("mse, weighted, under a monotone constraint")
+    {
+        using MvsBooster = Booster<MSEObjective, TestType, MvsSampler>;
+        auto const data  = make_regression(40000, 8, 157, /*binary=*/false,
+                                           /*weighted=*/true);
+        cfg.tree_config.monotone_constraints = {1, 0, 0, 0, 0, 0, 0, 0};
+        auto const first = fit_bytes<TestType, MvsBooster>(cfg, data, 20, false);
+        REQUIRE(fit_bytes<TestType, MvsBooster>(cfg, data, 20, false) == first);
+        require_paths_agree(fit_both_paths<MvsBooster>("mvs-mse", cfg, data, 20),
+                            data.y, 1e-4, 2e-2F);
+
+        auto const host_round = fit_bytes<TestType, MvsBooster>(cfg, data, 20, true);
+        test::ScopedEnv const host_drawn = test::host_sample(true);
+        REQUIRE(fit_bytes<TestType, MvsBooster>(cfg, data, 20, false) == host_round);
+    }
+    SECTION("logloss")
+    {
+        using MvsBooster = Booster<LogLossObjective, TestType, MvsSampler>;
+        auto const data  = make_regression(40000, 8, 163, /*binary=*/true);
+        require_paths_agree(fit_both_paths<MvsBooster>("mvs-logloss", cfg, data, 20),
+                            data.y, 1e-4, 2e-2F);
+    }
+    SECTION("mae")
+    {
+        using MvsBooster = Booster<MAEObjective, TestType, MvsSampler>;
+        auto const data  = make_regression(40000, 8, 167);
+        require_paths_agree(fit_both_paths<MvsBooster>("mvs-mae", cfg, data, 20),
+                            data.y, 1e-4, 2e-2F);
+    }
+}
+
 TEST_CASE("CudaGrowers: a K-target fit drawn on the device is its host-drawn twin",
           "[cuda][resident][fit]")
 {

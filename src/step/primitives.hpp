@@ -19,6 +19,7 @@
 #include <ranges>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace bonsai::grower_detail
@@ -182,7 +183,7 @@ inline SplitInput populated_root(Dataset const &ds, floats_view grad, floats_vie
                                  RowSelection const &sel, feature_view selected,
                                  EngineT &engine)
 {
-    assert(!sel.draw);
+    assert(std::holds_alternative<std::monostate>(sel.draw));
     SplitInput root;
     root.rows.assign(sel.rows.begin(), sel.rows.end());
     assert(sel.shape.runs.empty() || rows_in(sel.shape.runs) == sel.rows.size());

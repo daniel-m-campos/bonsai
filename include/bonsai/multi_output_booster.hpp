@@ -194,9 +194,10 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
 
     bool try_resident_round(Dataset const &train)
     {
-        if constexpr (has_device_objective<Obj> && !sampler_traits<Sa>::reads_gradients)
+        if constexpr (has_device_objective<Obj> && resident_sampler<Sa>)
         {
             bool const open =
+                this->resident_rows_open(train) &&
                 resident_round_open(this->config().dart_drop_rate,
                                     reproject_monotone_on_host<tree_type>(
                                         has_renew_leaf, monotone_constraints_));

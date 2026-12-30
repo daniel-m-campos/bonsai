@@ -30,6 +30,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <vector_types.h>
 
@@ -621,7 +622,7 @@ void CudaDeviceContext::note_plane(bool tiled, size_t shared)
 
 bool CudaDeviceContext::unit_hessian() const
 {
-    return resident.armed && !resident.weighted &&
+    return resident.armed && !resident.weighted && !grads.weighted_by_draw &&
            unit_hessian_on_device(resident.objective);
 }
 
@@ -766,6 +767,7 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
                                    floats_view hess)
 {
     ensure_dataset(ds);
+    grads.weighted_by_draw = false;
     if (resident.armed)
     {
         auto       lap = prof_counters.lap();
@@ -832,25 +834,49 @@ uint32_t CudaDeviceContext::stage_root_rows(SplitInput const &root, bool identit
     return n;
 }
 
-uint32_t CudaDeviceContext::stage_drawn_rows(RowDraw const &draw)
+void CudaDeviceContext::require_resident_for_a_draw() const
 {
     if (!resident.armed)
     {
         throw std::logic_error(
             "a drawn row selection needs the resident objective armed");
     }
+}
+
+uint32_t CudaDeviceContext::stage_drawn_rows(RowDraw const &draw)
+{
+    require_resident_for_a_draw();
     auto const n_rows = static_cast<uint32_t>(data.key.n_rows);
     lvl.rows.reserve(n_rows);
     ++prof_counters.root_draws;
     return draw_rows(draw, n_rows, lvl.draw_kept, lvl.rows.data());
 }
 
-uint32_t CudaDeviceContext::stage_root_rows(SplitInput const             &root,
-                                            std::optional<RowDraw> const &draw)
+uint32_t CudaDeviceContext::stage_drawn_rows(MvsDraw const &draw)
 {
-    if (draw)
+    require_resident_for_a_draw();
+    auto const n_rows = static_cast<uint32_t>(data.key.n_rows);
+    grads.row_weights.reserve(n_rows);
+    weigh_rows(draw, n_rows, grads.gh.data(), grads.run_sums, grads.derived_reg,
+               grads.row_weights.data());
+    launch_gh_quant(grads.gh.data(), n_rows, grads.absmax.data(), grads.quant.data());
+    grads.weighted_by_draw = true;
+    lvl.rows.reserve(n_rows);
+    ++prof_counters.root_draws;
+    return draw_rows(KeptRows{grads.row_weights.data()}, n_rows, lvl.draw_kept,
+                     lvl.rows.data());
+}
+
+uint32_t CudaDeviceContext::stage_root_rows(SplitInput const &root,
+                                            AnyRowDraw const &draw)
+{
+    if (auto const *row_draw = std::get_if<RowDraw>(&draw))
     {
-        return stage_drawn_rows(*draw);
+        return stage_drawn_rows(*row_draw);
+    }
+    if (auto const *mvs_draw = std::get_if<MvsDraw>(&draw))
+    {
+        return stage_drawn_rows(*mvs_draw);
     }
     return stage_root_rows(root, lists_whole_plane(root));
 }
@@ -858,12 +884,13 @@ uint32_t CudaDeviceContext::stage_root_rows(SplitInput const             &root,
 void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
                                    floats_view hess, SplitInput &root,
                                    std::span<feature_id_t const> selected,
-                                   std::optional<RowDraw> const &draw)
+                                   AnyRowDraw const             &draw)
 {
     init_shared_limit();
     require_hist_fits(stage_selection(ds, selected));
 
-    bool const identity = !draw && lists_whole_plane(root);
+    bool const identity =
+        std::holds_alternative<std::monostate>(draw) && lists_whole_plane(root);
 
     auto root_lap = prof_counters.lap();
     lvl.cur_is_a  = true;
@@ -1348,7 +1375,7 @@ void CudaDeviceContext::leaf_begin_root(Dataset const &ds, TreeConfig const &con
                                         floats_view /*grad*/, floats_view /*hess*/,
                                         SplitInput                   &root,
                                         std::span<feature_id_t const> selected,
-                                        std::optional<RowDraw> const &draw)
+                                        AnyRowDraw const             &draw)
 {
     init_shared_limit();
     size_t const max_slots    = leaf_max_slots(config);

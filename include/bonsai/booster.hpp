@@ -549,17 +549,29 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         return {{row_indices_.data(), n_selected}, selection_shape(train, n_selected)};
     }
 
-    // The selection of a round the device runs whole: the sampler's RowDraw
-    // when the fit visits every plane row (a position is then the row), else
-    // what select_rows returns, which names the same rows. BONSAI_HOST_SAMPLE
-    // forces the latter for a same-process A/B.
+    // The fit visits every plane row, so a draw's position is the row, and
+    // BONSAI_HOST_SAMPLE is unset.
+    static bool device_draw_open(Dataset const &train)
+    {
+        bool const host_forced = std::getenv("BONSAI_HOST_SAMPLE") != nullptr;
+        return !host_forced && train.row_view().is_identity();
+    }
+
+    static bool resident_rows_open(Dataset const &train)
+    {
+        return !sampler_traits<sampler_type>::reads_gradients ||
+               device_draw_open(train);
+    }
+
+    // The selection of a round the device runs whole: the sampler's draw when
+    // device_draw_open, else what select_rows returns. Under a RowDraw the two
+    // name the same rows, so BONSAI_HOST_SAMPLE is a same-process A/B there.
     RowSelection select_resident_rows(Dataset const &train)
     {
-        if constexpr (RowDrawSampler<sampler_type>)
+        if constexpr (requires { sampler_.draw(n_iters()); })
         {
-            bool const host_forced = std::getenv("BONSAI_HOST_SAMPLE") != nullptr;
             if (auto const draw = sampler_.draw(n_iters());
-                draw && !host_forced && train.row_view().is_identity())
+                draw && device_draw_open(train))
             {
                 return RowSelection::of(*draw);
             }
@@ -1262,11 +1274,13 @@ class Booster final : public Ensemble<Gr, Sa>
     bool try_resident_round(Dataset const &train)
     {
         if constexpr (has_device_objective<objective_type> &&
-                      !sampler_traits<sampler_type>::reads_gradients)
+                      resident_sampler<sampler_type>)
         {
-            bool const open = resident_round_open(
-                config().dart_drop_rate, reproject_monotone_on_host<tree_type>(
-                                             has_renew_leaf, monotone_constraints_));
+            bool const open =
+                this->resident_rows_open(train) &&
+                resident_round_open(config().dart_drop_rate,
+                                    reproject_monotone_on_host<tree_type>(
+                                        has_renew_leaf, monotone_constraints_));
             if (resident_.sync(grower(), train, open, std::span<float>{scores_},
                                objective_, config().learning_rate))
             {
