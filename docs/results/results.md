@@ -6,7 +6,7 @@ This page indexes the evidence behind every published bonsai claim. The pages be
 
 ## Perf division
 
-A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 128 features), fit totals run depthwise 3.8s vs XGBoost 20.9s; leafwise 4.2s vs LightGBM 31.6s; levelwise 5.4s vs CatBoost 18.3s. On CPU at the tall scenario (2M rows x 128 features): depthwise 7.3s vs XGBoost 7.7s (tie); leafwise 8.8s vs LightGBM 10.2s (tie); levelwise 7.1s vs CatBoost 8.4s (tie). The wide and extreme scenarios, memory use on the host and the device, and early stopping are on [the scenario panels](results/perf.md).
+A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 128 features), fit totals run depthwise 2.7s vs XGBoost 15.8s; leafwise 2.7s vs LightGBM 21.3s; levelwise 2.6s vs CatBoost 14.1s. On CPU at the tall scenario (2M rows x 128 features): depthwise 5.0s vs XGBoost 7.0s; leafwise 5.2s vs LightGBM 9.2s; levelwise 4.7s vs CatBoost 8.3s. The wide and extreme scenarios, memory use on the host and the device, and early stopping are on [the scenario panels](results/perf.md).
 
 | page | what it holds |
 |---|---|
@@ -14,7 +14,7 @@ A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 1
 
 ## Quality division
 
-bonsai leads the 55-task Grinsztajn standings (a public set of OpenML tabular tasks) at mean rank 1.49 with 35 outright wins. Every feature declined by measurement is recorded in the archive.
+bonsai leads the 54-task Grinsztajn standings (a public set of OpenML tabular tasks) at mean rank 1.50 with 34 outright wins. Every feature declined by measurement is recorded in the archive.
 
 | page | what it holds |
 |---|---|

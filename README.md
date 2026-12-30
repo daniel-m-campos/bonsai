@@ -78,37 +78,37 @@ Two divisions, per the [benchmark charter](https://daniel-m-campos.github.io/bon
 
 ### Perf
 
-A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 128 features), fit totals run depthwise 3.8s vs XGBoost 20.9s; leafwise 4.2s vs LightGBM 31.6s; levelwise 5.4s vs CatBoost 18.3s. On CPU at the tall scenario (2M rows x 128 features): depthwise 7.3s vs XGBoost 7.7s (tie); leafwise 8.8s vs LightGBM 10.2s (tie); levelwise 7.1s vs CatBoost 8.4s (tie). The wide and extreme scenarios, memory use on the host and the device, and early stopping are on [the scenario panels](https://daniel-m-campos.github.io/bonsai/results/results/perf/).
+A fit total is ingest plus train time. On GPU at the tall scenario (16M rows x 128 features), fit totals run depthwise 2.7s vs XGBoost 15.8s; leafwise 2.7s vs LightGBM 21.3s; levelwise 2.6s vs CatBoost 14.1s. On CPU at the tall scenario (2M rows x 128 features): depthwise 5.0s vs XGBoost 7.0s; leafwise 5.2s vs LightGBM 9.2s; levelwise 4.7s vs CatBoost 8.3s. The wide and extreme scenarios, memory use on the host and the device, and early stopping are on [the scenario panels](https://daniel-m-campos.github.io/bonsai/results/results/perf/).
 
 The panels, and the closed campaigns behind them, are in [the ledger](https://daniel-m-campos.github.io/bonsai/results/results/).
 
 ### Quality
 
-On the [Grinsztajn et al. tabular benchmark](https://arxiv.org/abs/2207.08815) (55 OpenML tasks selected by third parties, three seeds, matched knobs, best variant per library), every library on the CPU:
+On the [Grinsztajn et al. tabular benchmark](https://arxiv.org/abs/2207.08815) (54 OpenML tasks selected by third parties, three seeds, matched knobs, best variant per library), every library on the CPU:
 
 | library | mean rank | outright wins |
 |---|--:|--:|
-| **bonsai** | **1.49** | **35** |
-| lightgbm | 2.42 | 6 |
+| **bonsai** | **1.50** | **34** |
+| lightgbm | 2.43 | 6 |
 | xgboost | 2.91 | 5 |
-| catboost | 3.18 | 9 |
+| catboost | 3.17 | 9 |
 
 The same suite with every library on its GPU build:
 
 | library | mean rank | outright wins |
 |---|--:|--:|
-| **bonsai** | **1.24** | **42** |
-| xgboost | 2.29 | 7 |
-| catboost | 2.47 | 6 |
+| **bonsai** | **1.24** | **41** |
+| xgboost | 2.30 | 7 |
+| catboost | 2.46 | 6 |
 
-`lgbm_cuda` is measured but not ranked: LightGBM's CUDA tree learner does not apply `max_depth` (LightGBM 4.7.0: the only depth check is the serial learner's `BeforeFindBestSplit`, which the CUDA `Train` loop never calls), so at the campaign knobs it grows 63 leaves at any depth where every other arm is capped at depth 6. Ranked among all arms it would read 1.71 with 38 outright wins. Its rows are read in [the ledger](https://daniel-m-campos.github.io/bonsai/results/results/quality-grinsztajn/).
+`lgbm_cuda` is measured but not ranked: LightGBM's CUDA tree learner does not apply `max_depth` (LightGBM 4.7.0: the only depth check is the serial learner's `BeforeFindBestSplit`, which the CUDA `Train` loop never calls), so at the campaign knobs it grows 63 leaves at any depth where every other arm is capped at depth 6. Ranked among all arms it would read 1.72 with 37 outright wins. Its rows are read in [the ledger](https://daniel-m-campos.github.io/bonsai/results/results/quality-grinsztajn/).
 
 bonsai leafwise against LightGBM head to head on the GPU, both at 63 leaves with no binding depth cap (the regime LightGBM's CUDA learner grows in, [the ledger](https://daniel-m-campos.github.io/bonsai/results/results/quality-grinsztajn/) has the task-by-task table):
 
 | library | mean rank | outright wins |
 |---|--:|--:|
-| **bonsai** | **1.42** | **32** |
-| lightgbm | 1.58 | 23 |
+| **bonsai** | **1.41** | **32** |
+| lightgbm | 1.59 | 22 |
 
 <!-- standings:end -->
 bonsai keeps the lead under either reading of the one knob that translates ambiguously between libraries, which [the standings page](https://daniel-m-campos.github.io/bonsai/results/results/quality-grinsztajn/) records; reproduce with `pip install bonsai-gbt[bench]`, then `python -m bonsai.bench.grinsztajn out.jsonl` to run the suite and `python -m bonsai.bench.grinsztajn out.jsonl --report` to render the standings.
