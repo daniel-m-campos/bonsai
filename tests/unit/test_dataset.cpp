@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
@@ -773,6 +774,133 @@ TEST_CASE("a rewrite owns its labels rather than sharing them", "[dataset][view]
 
     CHECK(sub.labels().data() != ds.labels().data());
     CHECK(sub.labels().size() == ds.plane_n_rows());
+}
+
+// INVARIANT: other-labels-share-the-plane
+// with_labels swaps the label block, and the weights when asked, over the
+// same BinStore: no bin is copied or read again, the dataset it was made from
+// keeps its labels, and the result mints a LabelsId and a FitId, so no cache
+// serves it the labels it replaced. A fit on it is the fit a second bin of
+// the same matrix under those labels gives, byte for byte.
+TEST_CASE("Dataset: other labels share the bin store", "[dataset][labels][invariant]")
+{
+    size_t const        n        = 256;
+    detail::ColumnBatch weighted = four_feature_batch(n);
+    weighted.weights.assign(n, 1.5F);
+    auto const [mappers, ds, batch] = build(std::move(weighted));
+    std::vector<float> const before(ds.labels().begin(), ds.labels().end());
+
+    std::vector<float> other(n);
+    std::vector<float> ramp(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        other[i] = static_cast<float>((i * 3) % 11);
+        ramp[i]  = 0.5F + static_cast<float>(i % 4);
+    }
+
+    Dataset const relabeled = ds.with_labels(other);
+
+    CHECK(&relabeled.store() == &ds.store());
+    CHECK(std::ranges::equal(relabeled.labels(), other));
+    CHECK(std::ranges::equal(relabeled.weights(), ds.weights()));
+    CHECK(relabeled.labels_identity() != ds.labels_identity());
+    CHECK(relabeled.fit_identity() != ds.fit_identity());
+    CHECK(std::ranges::equal(ds.labels(), before));
+
+    SECTION("a fit on it is the fit a second bin under those labels gives")
+    {
+        detail::ColumnBatch again = batch;
+        again.labels              = other;
+        auto const fitted         = model_bytes(relabeled, mappers);
+        CHECK(fitted == model_bytes(Dataset::bin(again, mappers, {}), mappers));
+        CHECK(fitted != model_bytes(ds, mappers));
+    }
+
+    SECTION("weights given replace the weights, and an empty block clears them")
+    {
+        Dataset const reweighted = ds.with_labels(other, floats_view{ramp});
+        CHECK(std::ranges::equal(reweighted.weights(), ramp));
+        CHECK(ds.with_labels(other, floats_view{}).weights().empty());
+
+        detail::ColumnBatch again = batch;
+        again.labels              = other;
+        again.weights             = ramp;
+        CHECK(model_bytes(reweighted, mappers) ==
+              model_bytes(Dataset::bin(again, mappers, {}), mappers));
+    }
+
+    SECTION("a block of another width changes the target count")
+    {
+        std::vector<float> const block(n * 3, 1.0F);
+        Dataset const            wide = ds.with_labels(block);
+        CHECK(wide.n_targets() == 3);
+        CHECK(wide.labels().size() == n * 3);
+        CHECK(ds.n_targets() == 1);
+    }
+
+    SECTION("a block that is not whole rows is refused")
+    {
+        std::vector<float> const short_block(n - 1, 1.0F);
+        REQUIRE_THROWS_WITH(ds.with_labels(short_block),
+                            Catch::Matchers::ContainsSubstring("rows x targets"));
+        REQUIRE_THROWS_WITH(ds.with_labels({}),
+                            Catch::Matchers::ContainsSubstring("rows x targets"));
+        REQUIRE_THROWS_WITH(ds.with_labels(other, floats_view{short_block}),
+                            Catch::Matchers::ContainsSubstring("one weight per row"));
+    }
+}
+
+TEST_CASE("Dataset: other labels on a view land on the view's rows",
+          "[dataset][labels][view]")
+{
+    size_t const n                  = 256;
+    auto const [mappers, ds, batch] = build(four_feature_batch(n));
+    auto const    rows              = every_nth_row(n, 3);
+    Dataset const view              = ds.with_rows(RowView::encode(rows, n));
+
+    std::vector<float> whole(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        whole[i] = static_cast<float>((i * 5) % 13);
+    }
+    std::vector<float> const given = view.row_view().gather(whole);
+
+    Dataset const relabeled = view.with_labels(given);
+
+    CHECK(&relabeled.store() == &ds.store());
+    CHECK(relabeled.view_n_rows() == rows.size());
+    CHECK(relabeled.labels().size() == n);
+    CHECK(relabeled.row_view().gather(relabeled.labels()) == given);
+
+    SECTION("relabeling then narrowing is narrowing then relabeling")
+    {
+        Dataset const narrowed =
+            ds.with_labels(whole).with_rows(RowView::encode(rows, n));
+        CHECK(model_bytes(narrowed, mappers) == model_bytes(relabeled, mappers));
+        CHECK(std::ranges::equal(narrowed.materialize().labels(),
+                                 relabeled.materialize().labels()));
+    }
+
+    SECTION("weights given to a view follow its order")
+    {
+        std::vector<float> ramp(rows.size());
+        for (size_t i = 0; i < ramp.size(); ++i)
+        {
+            ramp[i] = 1.0F + static_cast<float>(i % 3);
+        }
+        Dataset const reweighted = view.with_labels(given, floats_view{ramp});
+        CHECK(reweighted.weights().size() == n);
+        CHECK(reweighted.row_view().gather(reweighted.weights()) == ramp);
+    }
+
+    SECTION("a row the view names twice takes one label")
+    {
+        std::vector<row_id_t> const twice{4, 9, 4};
+        Dataset const               bootstrap = ds.with_rows(RowView::encode(twice, n));
+        CHECK_NOTHROW(bootstrap.with_labels(std::vector<float>{1.0F, 2.0F, 1.0F}));
+        REQUIRE_THROWS_WITH(bootstrap.with_labels(std::vector<float>{1.0F, 2.0F, 3.0F}),
+                            Catch::Matchers::ContainsSubstring("more than once"));
+    }
 }
 
 // The mirror's addressing rule, pinned before it moves anywhere. The

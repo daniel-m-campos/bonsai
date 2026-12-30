@@ -1011,3 +1011,288 @@ def test_a_view_leaves_out_of_view_scores_alone(name, idx):
     copy = bonsai.Dataset(X[idx], y[idx], reference=ds)
     pairs = dict(_PAIRS, **{"booster.n_iters": "60"})
     assert _model_bytes(pairs, view) == _model_bytes(pairs, copy), name
+
+
+# with_labels ======================================================================================
+
+
+def _other_targets(X, seed=7):
+    """A second target and a weight ramp over the rows of ``X``."""
+    rng = np.random.default_rng(seed)
+    y = (X[:, 2] * 0.4 - X[:, 3] * 0.1 + rng.normal(0, 0.5, len(X))).astype(np.float32)
+    w = rng.uniform(0.25, 4.0, len(X)).astype(np.float32)
+    return y, w
+
+
+@pytest.mark.parametrize("grower", ["depthwise", "levelwise", "leafwise"])
+def test_with_labels_fits_like_a_second_bin_of_the_matrix(grower):
+    """The claim the method exists for: other labels over the shared plane
+    train the model that binning the matrix again under them would."""
+    X, y = _blocky_data()
+    y_b, w_a = _other_targets(X)
+    pairs = dict(_PAIRS, **{"dispatch.grower_name": grower})
+    base = bonsai.Dataset(X, y, weight=w_a)
+    other = base.with_labels(y_b)
+    assert other.shape == base.shape
+    assert other.feature_names == base.feature_names
+    again = bonsai.Dataset(X, y_b, weight=w_a, reference=base)
+    assert _model_bytes(pairs, other) == _model_bytes(pairs, again)
+    assert _model_bytes(pairs, other) != _model_bytes(pairs, base)
+
+
+@pytest.mark.parametrize("grower", ["depthwise", "levelwise", "leafwise"])
+def test_with_labels_holds_where_the_fill_is_threaded(grower):
+    """Enough rows for the histogram fill to split across threads, on labels
+    whose sums round: the shared plane must still give the second bin's bytes,
+    whole and through a view."""
+    rng = np.random.default_rng(11)
+    X = rng.standard_normal((40000, 24)).astype(np.float32)
+    y = (X[:, 0] + rng.standard_normal(len(X))).astype(np.float32)
+    y_b, w_c = _other_targets(X)
+    rows = np.sort(rng.choice(len(X), size=len(X) // 2, replace=False))
+    pairs = {
+        "booster.n_iters": "8",
+        "tree.max_depth": "6",
+        "dispatch.grower_name": grower,
+        "parallel.n_threads": "4",
+    }
+    base = bonsai.Dataset(X, y)
+    again = bonsai.Dataset(X, y_b, weight=w_c, reference=base)
+    relabeled = base.with_labels(y_b, weight=w_c)
+    assert _model_bytes(pairs, relabeled) == _model_bytes(pairs, again)
+    viewed = base.subset(rows=rows).with_labels(y_b[rows], weight=w_c[rows])
+    assert _model_bytes(pairs, viewed) == _model_bytes(pairs, again.subset(rows=rows))
+
+
+def test_with_labels_keeps_replaces_or_clears_the_weights():
+    X, y = _blocky_data()
+    y_b, w_a = _other_targets(X)
+    _, w_c = _other_targets(X, seed=8)
+    base = bonsai.Dataset(X, y, weight=w_a)
+    cases = {
+        "kept": (base.with_labels(y_b), w_a),
+        "replaced": (base.with_labels(y_b, weight=w_c), w_c),
+        "cleared": (base.with_labels(y_b, weight=None), None),
+    }
+    fitted = {}
+    for name, (relabeled, weight) in cases.items():
+        again = bonsai.Dataset(X, y_b, weight=weight, reference=base)
+        fitted[name] = _model_bytes(_PAIRS, relabeled)
+        assert fitted[name] == _model_bytes(_PAIRS, again), name
+    assert len(set(fitted.values())) == len(cases)
+
+
+def test_with_labels_leaves_the_parent_unchanged():
+    X, y = _blocky_data()
+    y_b, w_c = _other_targets(X)
+    base = bonsai.Dataset(X, y)
+    before = _model_bytes(_PAIRS, base)
+    relabeled = base.with_labels(y_b, weight=w_c)
+    _model_bytes(_PAIRS, relabeled)
+    assert _model_bytes(_PAIRS, base) == before
+
+
+def test_with_labels_outlives_its_parent():
+    X, y = _blocky_data(n=1000, f=6)
+    y_b, _ = _other_targets(X)
+    base = bonsai.Dataset(X, y)
+    relabeled = base.with_labels(y_b)
+    expected = _model_bytes(_PAIRS, relabeled)
+    del base
+    assert _model_bytes(_PAIRS, relabeled) == expected
+
+
+def test_with_labels_base_follows_the_dataset_it_was_given():
+    X, y = _blocky_data(n=1000, f=6)
+    y_b, _ = _other_targets(X)
+    base = bonsai.Dataset(X, y)
+    assert base.with_labels(y_b).base is None
+    rows = np.arange(100, 600)
+    view = base.subset(rows=rows)
+    assert view.with_labels(y_b[rows]).base is base
+    assert base.with_labels(y_b).subset(rows=rows).base is not base
+
+
+@pytest.mark.parametrize("shape", ["range", "segments", "gather"])
+def test_with_labels_commutes_with_a_row_selection(shape):
+    """Labels given to a view are in the view's order, so relabeling the whole
+    plane and narrowing it is narrowing it and relabeling the rows kept, and
+    both are the same view of a second bin under those labels."""
+    X, y = _blocky_data()
+    y_b, w_c = _other_targets(X)
+    rows = _row_shapes(len(X))[shape]
+    base = bonsai.Dataset(X, y)
+    wide_first = base.with_labels(y_b, weight=w_c).subset(rows=rows)
+    rows_first = base.subset(rows=rows).with_labels(y_b[rows], weight=w_c[rows])
+    assert rows_first.n_rows == wide_first.n_rows == len(rows)
+    again = bonsai.Dataset(X, y_b, weight=w_c, reference=base).subset(rows=rows)
+    assert _model_bytes(_PAIRS, wide_first) == _model_bytes(_PAIRS, again)
+    assert _model_bytes(_PAIRS, rows_first) == _model_bytes(_PAIRS, again)
+
+
+def test_with_labels_commutes_with_rows_and_columns():
+    X, y = _blocky_data(n=2000, f=8)
+    y_b, _ = _other_targets(X)
+    rows = np.arange(400, 1500)
+    cols = ["f6", "f2", "f0"]
+    base = bonsai.Dataset(X, y)
+    labels_first = base.with_labels(y_b).subset(rows=rows, columns=cols)
+    labels_last = base.subset(rows=rows, columns=cols).with_labels(y_b[rows])
+    assert labels_first.feature_names == labels_last.feature_names == cols
+    assert _model_bytes(_PAIRS, labels_first) == _model_bytes(_PAIRS, labels_last)
+
+
+def test_with_labels_follows_a_views_own_order():
+    X, y = _blocky_data()
+    y_b, _ = _other_targets(X)
+    rows = np.random.default_rng(3).permutation(len(X))[:1500]
+    base = bonsai.Dataset(X, y)
+    relabeled = base.subset(rows=rows).with_labels(y_b[rows])
+    again = bonsai.Dataset(X, y_b, reference=base).subset(rows=rows)
+    assert _model_bytes(_PAIRS, relabeled) == _model_bytes(_PAIRS, again)
+
+
+def test_with_labels_composes_with_reorder():
+    X, y = _blocky_data(n=2000, f=6)
+    y_b, _ = _other_targets(X)
+    order = np.random.default_rng(5).permutation(len(X))
+    base = bonsai.Dataset(X, y)
+    labels_first = base.with_labels(y_b).reorder(rows=order)
+    labels_last = base.reorder(rows=order).with_labels(y_b[order])
+    assert _model_bytes(_PAIRS, labels_first) == _model_bytes(_PAIRS, labels_last)
+
+
+def test_with_labels_takes_a_block_of_another_width():
+    X, y = _blocky_data(n=2000, f=6)
+    y_b, _ = _other_targets(X)
+    block = np.ascontiguousarray(np.stack([y, y_b], axis=1))
+    base = bonsai.Dataset(X, y)
+    wide = base.with_labels(block)
+    assert base.n_targets == 1
+    assert wide.n_targets == 2
+    again = bonsai.Dataset(X, block, reference=base)
+    assert _model_bytes(_PAIRS, wide) == _model_bytes(_PAIRS, again)
+    assert wide.with_labels(y_b).n_targets == 1
+
+
+def test_with_labels_serves_as_an_eval_set():
+    X, y = _blocky_data()
+    Xh, yh = _blocky_data(seed=1)
+    yh_b, _ = _other_targets(Xh)
+    y_b, _ = _other_targets(X)
+    train = bonsai.Dataset(X, y).with_labels(y_b)
+    hold = bonsai.Dataset(Xh, yh, reference=train)
+    rows = np.arange(500, 3000)
+    cases = {
+        "whole": (hold.with_labels(yh_b), bonsai.Dataset(Xh, yh_b, reference=train)),
+        "view": (
+            hold.subset(rows=rows).with_labels(yh_b[rows]),
+            bonsai.Dataset(Xh[rows], yh_b[rows], reference=train),
+        ),
+    }
+    for name, (relabeled, again) in cases.items():
+        got = bonsai.train(_READ_PAIRS, train, eval_set=relabeled).eval_history
+        want = bonsai.train(_READ_PAIRS, train, eval_set=again).eval_history
+        assert np.array_equal(np.asarray(got), np.asarray(want)), name
+    stale = bonsai.train(_READ_PAIRS, train, eval_set=hold).eval_history
+    assert not np.array_equal(np.asarray(stale), np.asarray(want))
+
+
+def test_with_labels_does_not_move_a_prediction():
+    X, y = _blocky_data()
+    y_b, _ = _other_targets(X)
+    model, ds = _trained(X, y)
+    assert np.array_equal(model.predict(ds.with_labels(y_b)), model.predict(X))
+
+
+def test_with_labels_gives_a_repeated_row_one_label():
+    """A bootstrap view names a row more than once, and the plane holds one
+    label per row: equal labels for the repeats are the draw relabeled, and
+    different ones have no plane to live in."""
+    X, y = _blocky_data(n=1000, f=6)
+    y_b, _ = _other_targets(X)
+    rows = np.array([5, 9, 5, 700, 9])
+    base = bonsai.Dataset(X, y)
+    draw = base.subset(rows=rows)
+    again = bonsai.Dataset(X, y_b, reference=base).subset(rows=rows)
+    pairs = dict(_PAIRS, **{"tree.min_data_in_leaf": "1"})
+    assert _model_bytes(pairs, draw.with_labels(y_b[rows])) == _model_bytes(pairs, again)
+    torn = y_b[rows].copy()
+    torn[2] += 1.0
+    with pytest.raises(ValueError, match="names row 5 more than once"):
+        draw.with_labels(torn)
+    with pytest.raises(ValueError, match="weights given for it differ"):
+        draw.with_labels(y_b[rows], weight=np.arange(1, 6, dtype=np.float32))
+
+
+def _constructor_refusal(X, y, weight):
+    """What the constructor says to these labels and weights, less its prefix."""
+    with pytest.raises(ValueError) as caught:
+        bonsai.Dataset(X, y, weight=weight)
+    return str(caught.value).removeprefix("Dataset: ")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    ["short_y", "nan_y", "short_weight", "negative_weight", "nan_weight"],
+)
+def test_with_labels_refuses_what_the_constructor_refuses(spoil):
+    X, y = _blocky_data(n=500, f=4)
+    y_b, w_c = _other_targets(X)
+    if spoil == "short_y":
+        y_b = y_b[:-1]
+    if spoil == "nan_y":
+        y_b[17] = np.nan
+    if spoil == "short_weight":
+        w_c = w_c[:-1]
+    if spoil == "negative_weight":
+        w_c[3] = -1.0
+    if spoil == "nan_weight":
+        w_c[3] = np.nan
+    want = _constructor_refusal(X, y_b, w_c)
+    with pytest.raises(ValueError) as caught:
+        bonsai.Dataset(X, y).with_labels(y_b, weight=w_c)
+    assert str(caught.value) == "Dataset.with_labels: " + want
+
+
+def test_with_labels_counts_a_views_rows_not_the_planes():
+    X, y = _blocky_data(n=500, f=4)
+    y_b, _ = _other_targets(X)
+    view = bonsai.Dataset(X, y).subset(rows=np.arange(100, 300))
+    with pytest.raises(ValueError, match="len\\(y\\) must equal the row count"):
+        view.with_labels(y_b)
+    assert view.with_labels(y_b[100:300]).n_rows == 200
+
+
+@requires_cuda
+@pytest.mark.parametrize("grower", ["cuda_depthwise", "cuda_levelwise", "cuda_leafwise"])
+def test_with_labels_shares_a_device_plane(grower):
+    """One device plane under three label sets, fit in turn and then again:
+    each fit is the fit of a second device bin under those labels, and going
+    back to the first labels gives the first model, so no fit is served the
+    labels of the one before it."""
+    X, y = _blocky_data()
+    y_b, w_c = _other_targets(X)
+    pairs = dict(_PAIRS, **{"dispatch.grower_name": grower})
+    base = bonsai.Dataset(X, y, device="cuda")
+    other = base.with_labels(y_b)
+    third = base.with_labels(y_b, weight=w_c)
+    assert other.device == third.device == "cuda"
+    first = _model_bytes(pairs, base)
+    assert _model_bytes(pairs, other) == _model_bytes(pairs, bonsai.Dataset(X, y_b, reference=base))
+    assert _model_bytes(pairs, third) == _model_bytes(
+        pairs, bonsai.Dataset(X, y_b, weight=w_c, reference=base)
+    )
+    assert _model_bytes(pairs, base) == first
+
+
+@requires_cuda
+def test_with_labels_over_a_device_view_follows_the_views_order():
+    X, y = _blocky_data()
+    y_b, _ = _other_targets(X)
+    rows = _row_shapes(len(X))["segments"]
+    pairs = dict(_PAIRS, **{"dispatch.grower_name": "cuda_levelwise"})
+    base = bonsai.Dataset(X, y, device="cuda")
+    relabeled = base.subset(rows=rows).with_labels(y_b[rows])
+    wide_first = base.with_labels(y_b).subset(rows=rows)
+    assert _model_bytes(pairs, relabeled) == _model_bytes(pairs, wide_first)

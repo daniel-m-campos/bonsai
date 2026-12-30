@@ -326,6 +326,12 @@ sampler.mvs_reg is written when a config states one and left out at its default,
 
 - enforced by: [`ModelIo: the mvs_reg key is written only when it is stated`](../tests/unit/test_model_io.cpp)
 
+### other-labels-share-the-plane
+
+with_labels swaps the label block, and the weights when asked, over the same BinStore: no bin is copied or read again, the dataset it was made from keeps its labels, and the result mints a LabelsId and a FitId, so no cache serves it the labels it replaced. A fit on it is the fit a second bin of the same matrix under those labels gives, byte for byte.
+
+- enforced by: [`Dataset: other labels share the bin store`](../tests/unit/test_dataset.cpp)
+
 ### perfect-tree-numbering-one-scheme
 
 The flattened node table and ObliviousTree::leaf_for agree on one numbering. The table gives internal node i the children 2i+1 and 2i+2 and appends the leaves after the internals in leaf_table order; leaf_for builds its index by shifting a bit per level, left as 0. Those two must name the same leaf for every root-to-leaf path, or the device epilogue and the host walk read different values out of the same tree. Four sites share the scheme, which is past the count where a normal change reliably updates all of them.
