@@ -931,7 +931,7 @@ void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
         root.sums      = fetch_root_sums();
         root.row_count = n;
     }
-    else if (resident.armed)
+    else if (resident.armed || n == ds.view_n_rows())
     {
         launch_root_sums(lvl.gh_ordered.data(), n);
         root.sums      = fetch_root_sums();
