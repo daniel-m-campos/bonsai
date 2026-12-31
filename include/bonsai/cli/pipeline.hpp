@@ -19,17 +19,23 @@
 namespace bonsai::cli
 {
 
-// One side of a train/validation pair. Carries both the binned Dataset (for
-// update_one_iter / labels) and the row-major FeatureBuffer (for predict).
-// A validation set may leave the Dataset empty, which asks the fit to bin it
-// once the rounds it has run have paid for the pass; one that arrives binned
-// (with the training set's own mappers, the routing precondition) is routed
-// in bin space from the first round instead.
+// One side of a train/validation pair: the binned Dataset the rounds train
+// on and the row-major FeatureBuffer predict reads. A validation set may
+// leave the Dataset empty, and the fit bins it once the rounds it has run
+// have paid for the pass; one binned with the training set's mappers is
+// routed in bin space from the first round. `labels` is read only while the
+// Dataset is empty: a binned set's labels are its Dataset's block. Pinned by
+// "LabeledData: a binned set reads its labels from the Dataset".
 struct LabeledData
 {
     Dataset            dataset;
     FeatureBuffer      features;
     std::vector<float> labels;
+
+    floats_view plane_labels() const
+    {
+        return dataset.plane_n_rows() > 0 ? dataset.labels() : floats_view{labels};
+    }
 };
 
 struct LoadedTrain
@@ -38,9 +44,8 @@ struct LoadedTrain
     LabeledData train;
 };
 
-// Fit bin mappers from `path`, then bin the same file. The labels ride in the
-// Dataset (LabeledData::labels stays empty) and there is no row-major feature
-// buffer, so the result trains but cannot predict.
+// Fit bin mappers from `path`, then bin the same file. There is no row-major
+// feature buffer, so the result trains but cannot predict.
 LoadedTrain load_train_from_csv(Config const &cfg, std::string const &path);
 
 struct LoadedTrainValidation

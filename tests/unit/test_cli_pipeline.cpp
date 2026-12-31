@@ -112,6 +112,29 @@ TEST_CASE("train_with_progress: monotone constraints past the feature count are 
     CHECK_NOTHROW(train_with_progress(cfg, loaded.train));
 }
 
+TEST_CASE("LabeledData: a binned set reads its labels from the Dataset",
+          "[cli_pipeline][edge]")
+{
+    auto cfg          = make_tiny_config();
+    cfg.data.valid    = {k_tiny_path};
+    auto const loaded = load_train_and_validation_from_csv(cfg);
+
+    SECTION("a binned set holds no second copy")
+    {
+        CHECK(loaded.train.labels.empty());
+        CHECK(loaded.train.plane_labels().data() ==
+              loaded.train.dataset.labels().data());
+        CHECK(loaded.train.plane_labels().size() == 4);
+    }
+    SECTION("a set that arrives unbinned reads the labels it came with")
+    {
+        auto const &validation = loaded.validation.value();
+        REQUIRE(validation.dataset.plane_n_rows() == 0);
+        CHECK(validation.plane_labels().data() == validation.labels.data());
+        CHECK(validation.plane_labels().size() == 4);
+    }
+}
+
 TEST_CASE("score_csv: returns one raw score per row", "[cli_pipeline][score]")
 {
     auto const cfg     = make_tiny_config();
@@ -782,7 +805,7 @@ TEST_CASE("multiclass warm start keeps the loaded class priors",
     auto        reloaded = io::load_booster(tmp);
     auto const &X        = loaded_a.train.features;
     float const loaded_loss =
-        reloaded.booster->eval(X.view(), floats_view{loaded_a.train.labels});
+        reloaded.booster->eval(X.view(), loaded_a.train.plane_labels());
 
     Config one                 = cfg;
     one.booster_config.n_iters = 1; // one continued round re-runs lazy init
@@ -798,7 +821,7 @@ TEST_CASE("multiclass warm start keeps the loaded class priors",
     std::vector<float> seeded(X.n_rows * continued->score_width());
     continued->seed_validation_scores(X.view(), seeded, 3);
     float const seeded_loss =
-        continued->validation_loss(seeded, floats_view{loaded_a.train.labels});
+        continued->validation_loss(seeded, loaded_a.train.plane_labels());
     CHECK(seeded_loss == Catch::Approx(loaded_loss).margin(1e-5));
 }
 

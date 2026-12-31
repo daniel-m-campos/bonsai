@@ -440,14 +440,14 @@ make_labeled(MatrixArg const &X, ResidentMatrix const &resident, bonsai::floats_
             .dataset  = bonsai::Dataset::bin(X.n_rows, X.n_features, y, mappers,
                                              cfg.data, std::move(plane), weights),
             .features = std::move(buf),
-            .labels   = std::vector<float>(y.begin(), y.end())};
+            .labels   = {}};
     }
     buf.borrowed = std::span{X.host->data(), X.n_rows * X.n_features};
     return bonsai::cli::LabeledData{
         .dataset  = bonsai::Dataset::bin(X.view(), y, mappers, cfg.data,
                                          std::move(plane), weights),
         .features = std::move(buf),
-        .labels   = std::vector<float>(y.begin(), y.end())};
+        .labels   = {}};
 }
 
 bool dataset_runs_on_device(std::optional<std::string> const &device,
@@ -777,7 +777,7 @@ class Dataset
               std::make_shared<bonsai::cli::LabeledData>(bonsai::cli::LabeledData{
                   .dataset  = parent.bins().with_rows(std::move(rows)),
                   .features = parent.train_data().features,
-                  .labels   = parent.train_data().labels})),
+                  .labels   = {}})),
           base_(std::move(base)), device_id_(parent.device_id_),
           bin_cfg_(parent.bin_cfg_)
     {
@@ -795,8 +795,6 @@ class Dataset
               .features = borrow_features(x_),
               .labels   = {},
         };
-        loaded_->train.labels.assign(loaded_->train.dataset.labels().begin(),
-                                     loaded_->train.dataset.labels().end());
     }
 
     Dataset subset(nb::handle self, nb::handle rows, nb::handle columns) const
@@ -983,8 +981,7 @@ class Dataset
         bonsai::cli::LabeledData data{.dataset  = std::move(bins),
                                       .features = train_data().features,
                                       .labels   = {}};
-        data.labels.assign(data.dataset.labels().begin(), data.dataset.labels().end());
-        Dataset out = *this;
+        Dataset                  out = *this;
         if (is_view())
         {
             out.view_train_ =
@@ -1524,7 +1521,7 @@ class Model
 
 using EvalSet = std::variant<std::pair<array_2d, array_1d>, Dataset const *>;
 
-void check_eval_labels(std::vector<float> const &labels, bonsai::Config const &cfg)
+void check_eval_labels(bonsai::floats_view labels, bonsai::Config const &cfg)
 {
     auto const kind = bonsai::task_kind_by_name(cfg.dispatch.objective_name);
     if (kind == bonsai::TaskKind::regression)
@@ -1591,7 +1588,7 @@ resolve_eval_dataset(Dataset const &dataset, bonsai::Config const &cfg, bool war
     }
     if (!dataset.is_view())
     {
-        check_eval_labels(dataset.train_data().labels, cfg);
+        check_eval_labels(dataset.train_data().plane_labels(), cfg);
         return std::cref(dataset.train_data());
     }
     if (warm_start)
@@ -1606,9 +1603,9 @@ resolve_eval_dataset(Dataset const &dataset, bonsai::Config const &cfg, bool war
                             "mirror for the binned walk to route, leaving only the "
                             "raw rows its parent retained");
     }
-    check_eval_labels(
-        dataset.row_view().gather(dataset.train_data().labels, dataset.n_targets()),
-        cfg);
+    check_eval_labels(dataset.row_view().gather(dataset.train_data().plane_labels(),
+                                                dataset.n_targets()),
+                      cfg);
     return std::cref(dataset.train_data());
 }
 
