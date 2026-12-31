@@ -813,33 +813,26 @@ uint32_t CudaDeviceContext::stage_root_rows(SplitInput const &root, bool identit
 {
     auto const n = static_cast<uint32_t>(identity ? root.row_count : root.rows.size());
     lvl.rows.reserve(n);
-    if (static_cast<size_t>(n) == data.key.n_rows &&
-        lvl.root_rows_cached(data.key.n_rows))
+    if (!identity)
     {
-        check(cudaMemcpy(lvl.rows.data(), lvl.root_rows.data(),
-                         static_cast<size_t>(n) * sizeof(uint32_t),
+        lvl.rows.upload(root.rows.data(), root.rows.size());
+        return n;
+    }
+    size_t const bytes = static_cast<size_t>(n) * sizeof(uint32_t);
+    if (lvl.root_rows_cached(data.key.n_rows))
+    {
+        check(cudaMemcpy(lvl.rows.data(), lvl.root_rows.data(), bytes,
                          cudaMemcpyDeviceToDevice),
               "root rows restore");
         return n;
     }
-    if (identity)
-    {
-        iota_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(lvl.rows.data(), n);
-        check(cudaGetLastError(), "iota launch");
-    }
-    else
-    {
-        lvl.rows.upload(root.rows.data(), root.rows.size());
-    }
-    if (static_cast<size_t>(n) == data.key.n_rows)
-    {
-        lvl.root_rows.reserve(n);
-        check(cudaMemcpy(lvl.root_rows.data(), lvl.rows.data(),
-                         static_cast<size_t>(n) * sizeof(uint32_t),
-                         cudaMemcpyDeviceToDevice),
-              "root rows cache");
-        lvl.root_rows_cached_n = data.key.n_rows;
-    }
+    iota_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(lvl.rows.data(), n);
+    check(cudaGetLastError(), "iota launch");
+    lvl.root_rows.reserve(n);
+    check(cudaMemcpy(lvl.root_rows.data(), lvl.rows.data(), bytes,
+                     cudaMemcpyDeviceToDevice),
+          "root rows cache");
+    lvl.root_rows_cached_n = data.key.n_rows;
     return n;
 }
 

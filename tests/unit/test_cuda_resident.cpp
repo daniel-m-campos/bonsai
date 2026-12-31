@@ -1298,6 +1298,49 @@ TEMPLATE_TEST_CASE(
     require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
 }
 
+// INVARIANT: device-root-cache-holds-the-identity
+// An engine keeps the root's row list on the device between trees only when
+// the root is every plane row in order. A list of plane length that names
+// other rows, as a bootstrap of the plane's size does, is staged from the
+// host each time: restored from the cache, it grew its tree over the rows of
+// whichever plane-length root the engine staged first.
+TEMPLATE_TEST_CASE("CudaGrowers: a root list of plane length is staged on every tree",
+                   "[cuda][edge][invariant]", CudaDepthwiseGrower, CudaObliviousGrower,
+                   CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a device root needs a usable CUDA device");
+    auto const   data = make_regression(8192, 6, 191);
+    Config const cfg =
+        std::same_as<TestType, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
+    std::vector<float> grad(data.n_rows);
+    std::ranges::transform(data.y, grad.begin(), [](float label) { return -label; });
+    std::vector<float> const                hess(data.n_rows, 1.0F);
+    std::mt19937                            rng(3);
+    std::uniform_int_distribution<row_id_t> row(0, 2047);
+    std::vector<row_id_t>                   drawn(data.n_rows);
+    std::ranges::generate(drawn, [&] { return row(rng); });
+    std::vector<row_id_t> every_row(data.n_rows);
+    std::iota(every_row.begin(), every_row.end(), row_id_t{0});
+    auto const tree_predictions = [&](auto const &tree)
+    {
+        std::vector<float> out(data.n_rows, 0.0F);
+        tree.predict(data.view(), out);
+        return out;
+    };
+
+    TestType   fresh{cfg.tree_config};
+    auto const staged = tree_predictions(
+        fresh.grow(data.built.ds, grad, hess, RowSelection{drawn}).tree);
+    TestType   reused{cfg.tree_config};
+    auto const whole = tree_predictions(
+        reused.grow(data.built.ds, grad, hess, {every_row, {.identity = true}}).tree);
+    auto const after_every_row = tree_predictions(
+        reused.grow(data.built.ds, grad, hess, RowSelection{drawn}).tree);
+
+    REQUIRE(after_every_row == staged);
+    REQUIRE(whole != staged);
+}
+
 // INVARIANT: device-root-spends-its-host-rows
 // A device root carries a host row list only until the engine stages it; from
 // begin_root on it is a count and sums, the shape the identity root has from
