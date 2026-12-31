@@ -3,6 +3,6 @@
   "shape_clone_windows": 385,
   "vocabulary_singletons": 130,
   "contract_prose_lines": 1843,
-  "binding_prose_lines": 492,
-  "hardware_leaks": 54
+  "binding_prose_lines": 502,
+  "hardware_leaks": 56
 }
