@@ -155,12 +155,10 @@ ParsedFeatures parse_and_buffer(std::string const &path, DataConfig const &data_
 LabeledData make_labeled(detail::ColumnBatch const &batch, DataConfig const &data_cfg,
                          BinMappers const &mappers)
 {
-    auto               features = to_feature_buffer(batch);
-    auto               dataset  = Dataset::bin(batch, mappers, data_cfg);
-    std::vector<float> labels(batch.labels.begin(), batch.labels.end());
-    return LabeledData{.dataset  = std::move(dataset),
-                       .features = std::move(features),
-                       .labels   = std::move(labels)};
+    auto features = to_feature_buffer(batch);
+    auto dataset  = Dataset::bin(batch, mappers, data_cfg);
+    return LabeledData{
+        .dataset = std::move(dataset), .features = std::move(features), .labels = {}};
 }
 
 LabeledData load_labeled(std::string const &path, DataConfig const &data_cfg,
@@ -371,7 +369,7 @@ class ValidationScorer
                      [[maybe_unused]] bool warm_start)
         : cfg_(cfg), train_(train), valid_(valid),
           device_grower_(grower_runs_on_device(cfg.dispatch.grower_name)),
-          labels_(valid.dataset, valid.labels)
+          labels_(valid.dataset, valid.plane_labels())
     {
         if (valid.dataset.view_n_rows() > 0 && valid.dataset.bins_are_u8())
         {
@@ -564,13 +562,13 @@ class FitTicker
         {
             booster.predict(validation_->get().features.view(), validation_preds_);
             v_preds  = validation_preds_;
-            v_labels = validation_->get().labels;
+            v_labels = validation_->get().plane_labels();
         }
         on_tick_(FitTick{
             .iter              = iter,
             .n_iters           = static_cast<size_t>(n_iters_),
             .train_preds       = train_preds_,
-            .train_labels      = train_.labels,
+            .train_labels      = train_.plane_labels(),
             .validation_preds  = v_preds,
             .validation_labels = v_labels,
         });
@@ -675,9 +673,9 @@ train_with_progress(Config const &cfg, LabeledData const &train,
     check_monotone_width(cfg, train.dataset.n_features());
     if (validation)
     {
-        check_validation_labels(
-            cfg,
-            SelectedLabels(validation->get().dataset, validation->get().labels).view());
+        check_validation_labels(cfg, SelectedLabels(validation->get().dataset,
+                                                    validation->get().plane_labels())
+                                         .view());
     }
     select_device_for(cfg);
     [[maybe_unused]] bool const warm_start = initial != nullptr;
