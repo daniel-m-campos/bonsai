@@ -6,13 +6,13 @@ Self-measurement of the bonsai tree, no comparison: line counts and lizard compl
 
 | plane | files | LOC | NLOC | functions | mean CCN | max CCN |
 |---|--:|--:|--:|--:|--:|--:|
-| core_headers | 69 | 9731 | 6941 | 532 | 1.83 | 10 |
-| engine_impl | 31 | 9656 | 8610 | 494 | 2.74 | 11 |
+| core_headers | 69 | 9745 | 6944 | 532 | 1.83 | 10 |
+| engine_impl | 31 | 9717 | 8669 | 496 | 2.75 | 11 |
 | cuda_plane | 22 | 9650 | 8488 | 510 | 2.57 | 17 |
-| bindings_cli | 22 | 7940 | 5696 | 362 | 2.71 | 11 |
+| bindings_cli | 22 | 8020 | 5773 | 365 | 2.71 | 11 |
 | bench_tooling | 39 | 11974 | 7563 | 495 | 3.93 | 12 |
-| tests | 93 | 33650 | 26151 | 1750 | 1.68 | 13 |
-| all | 276 | 82601 | 63449 | 4143 | - | - |
+| tests | 93 | 34086 | 26503 | 1773 | 1.67 | 13 |
+| all | 276 | 83192 | 63940 | 4171 | - | - |
 
 The five highest-CCN functions across `core_headers` + `engine_impl`, published by name; a curated offender list would be marketing.
 
@@ -26,4 +26,4 @@ The five highest-CCN functions across `core_headers` + `engine_impl`, published 
 
 Surface counts: 49 config parameters, 168 registered dispatch combinations (7 objectives x 6 growers x 4 samplers), and 11 public Python names. Dependencies: 2 Python runtime dependencies (numpy, typing_extensions) and 1 compiled-in C++ libraries (${name} GIT_REPOSITORY ${repository} GIT_TAG ${tag})), the rule stated in the protocol.
 
-*Source: [`code-metrics-2026-12.jsonl`](../../../benchmarks/results/code-metrics-2026-12.jsonl). lizard 1.23.0 (`uvx lizard@1.23.0`) at `617b4220edbb`, 2026-12-29; regenerate with [scripts/measure_complexity.py](../../../scripts/measure_complexity.py); superseded in place on re-measurement (decision 69).*
+*Source: [`code-metrics-2026-12.jsonl`](../../../benchmarks/results/code-metrics-2026-12.jsonl). lizard 1.23.0 (`uvx lizard@1.23.0`) at `a63031fc9a68`, 2026-12-30; regenerate with [scripts/measure_complexity.py](../../../scripts/measure_complexity.py); superseded in place on re-measurement (decision 69).*
