@@ -1296,3 +1296,55 @@ def test_with_labels_over_a_device_view_follows_the_views_order():
     relabeled = base.subset(rows=rows).with_labels(y_b[rows])
     wide_first = base.with_labels(y_b).subset(rows=rows)
     assert _model_bytes(pairs, relabeled) == _model_bytes(pairs, wide_first)
+
+
+def _mirrored_columns(n=60000, f=16, seed=5):
+    """(X, y, w) where columns 2p and 2p + 1 hold one sentinel with opposite
+    signs on the same rows, and those rows' label moves.
+
+    A cut on either column of a pair sends the same rows apart, so the two
+    candidates score the same split and the fit has to break a tie.
+    """
+    rng = np.random.default_rng(seed)
+    X = rng.standard_normal((n, f)).astype(np.float32)
+    y = (X[:, 8] - 0.5 * X[:, 9]).astype(np.float32)
+    for pair in range(3):
+        hit = rng.random(n) < 0.1 + 0.05 * pair
+        X[hit, 2 * pair] = -5.9e11
+        X[hit, 2 * pair + 1] = 5.9e11
+        y = y + np.where(hit, 2.0 + pair, 0.0).astype(np.float32)
+    y = (y + 0.3 * rng.standard_normal(n)).astype(np.float32)
+    w = rng.uniform(0.2, 3.0, n).astype(np.float32)
+    return X, y, w
+
+
+@requires_cuda
+@pytest.mark.parametrize("grower", ["cuda_depthwise", "cuda_levelwise", "cuda_leafwise"])
+def test_a_device_view_fits_as_a_second_bin_of_its_rows(grower):
+    """Labels, columns and rows selected by views of one device plane give the
+    model that binning those rows and columns again gives, byte for byte.
+
+    The device sums gradients in fixed point at a scale it reads off the rows
+    it is fitting. Read off the whole plane instead, the scale differs between
+    the two routes and every gain moves in its last place, which decides the
+    winner wherever two columns cut the same rows.
+    """
+    X, y, w = _mirrored_columns()
+    names = [f"c{i}" for i in range(X.shape[1])]
+    rng = np.random.default_rng(11)
+    kept = rng.permutation(X.shape[1])[:12]
+    kept = np.concatenate([np.setdiff1d(np.arange(6), kept), kept])
+    kept_names = [names[c] for c in kept]
+    rows = np.unique(rng.integers(0, 40000, size=15000))
+    pairs = {"booster.n_iters": "40", "tree.max_depth": "6", "dispatch.grower_name": grower}
+    parent = bonsai.Dataset(
+        X, np.zeros(len(X), np.float32), weight=w, feature_names=names, device="cuda"
+    )
+    viewed = parent.with_labels(y).subset(columns=kept_names).subset(rows=rows)
+    binned = bonsai.Dataset(
+        X[rows][:, kept],
+        y[rows],
+        weight=w[rows],
+        reference=parent.subset(columns=kept_names),
+    )
+    assert _model_bytes(pairs, viewed) == _model_bytes(pairs, binned)

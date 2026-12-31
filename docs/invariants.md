@@ -128,6 +128,12 @@ Model shrinkage scales the scores the device holds with one kernel whose arithme
 
 - enforced by: [`ModelShrink: a shrunk resident fit matches the host objective's`](../tests/unit/test_cuda_resident.cpp)
 
+### device-view-fits-as-its-copy
+
+A device tree's fixed-point scale follows the rows the Dataset selects, their count and their largest gradient and hessian, not the plane's. A fit on a view is therefore the fit on those rows gathered into a plane of their own, byte for byte, under the resident objective and under the host's. The rows left out here carry labels a million times larger: a scale read off the plane would spend its bits on them, and where two columns cut the same rows the tie would break one way on the view and the other on the copy.
+
+- enforced by: [`CudaGrowers: a view fits as a copy of its rows`](../tests/unit/test_cuda_resident.cpp)
+
 ### device-weighted-renewal-selects-as-host
 
 A weighted renewal on the device sums each row's weight as a fixed-point integer at a power-of-two scale per leaf and evaluates the host's rank predicate on those exact sums. The scale cancels in the predicate, so where every weight is exact on the grid the device selects the element the host selects, ties included. One round isolates the rule: from round two on the resident and host gradients drift apart at rounding level for reasons the renewal does not own. Huber's correction is a double sum in partition order on the host, so it holds to a tolerance, not to the bit.

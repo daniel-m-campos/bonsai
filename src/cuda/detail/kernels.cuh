@@ -165,15 +165,18 @@ inline __device__ void zero_shared(hist_int_t *sh, uint32_t n)
     __syncthreads();
 }
 
-__global__ void gh_absmax_kernel(float2 const *gh, uint32_t n, uint2 *absmax)
+template <typename RowAt>
+__forceinline__ __device__ void fold_gh_absmax(float2 const *gh, uint32_t n,
+                                               RowAt row_at, uint2 *absmax)
 {
     float          mg   = 0.0F;
     float          mh   = 0.0F;
     uint32_t const span = gridDim.x * blockDim.x;
     for (uint32_t r = (blockIdx.x * blockDim.x) + threadIdx.x; r < n; r += span)
     {
-        mg = fmaxf(mg, fabsf(gh[r].x));
-        mh = fmaxf(mh, fabsf(gh[r].y));
+        float2 const row = gh[row_at(r)];
+        mg               = fmaxf(mg, fabsf(row.x));
+        mh               = fmaxf(mh, fabsf(row.y));
     }
     for (int off = 16; off > 0; off >>= 1)
     {
@@ -185,6 +188,17 @@ __global__ void gh_absmax_kernel(float2 const *gh, uint32_t n, uint2 *absmax)
         atomicMax(&absmax->x, __float_as_uint(mg));
         atomicMax(&absmax->y, __float_as_uint(mh));
     }
+}
+
+__global__ void gh_absmax_kernel(float2 const *gh, uint32_t n, uint2 *absmax)
+{
+    fold_gh_absmax(gh, n, [](uint32_t r) { return r; }, absmax);
+}
+
+__global__ void gh_absmax_listed_kernel(float2 const *gh, row_id_t const *rows,
+                                        uint32_t n, uint2 *absmax)
+{
+    fold_gh_absmax(gh, n, [rows](uint32_t r) { return rows[r]; }, absmax);
 }
 
 inline __device__ float fixed_point_scale(uint32_t absmax_bits, uint32_t n_rows,
@@ -214,10 +228,20 @@ __global__ void gh_quant_kernel(uint2 const *absmax, uint32_t n_rows, GhQuant *o
     *out      = q;
 }
 
-inline void launch_gh_quant(float2 const *gh, uint32_t n, uint2 *absmax, GhQuant *out)
+inline void launch_gh_quant(float2 const *gh, row_id_t const *listed, uint32_t n,
+                            uint2 *absmax, GhQuant *out)
 {
+    dim3 const grid = strided_grid(n, 1024);
     check(cudaMemset(absmax, 0, sizeof(uint2)), "absmax zero");
-    gh_absmax_kernel<<<strided_grid(n, 1024), dim3(k_linear_threads)>>>(gh, n, absmax);
+    if (listed == nullptr)
+    {
+        gh_absmax_kernel<<<grid, dim3(k_linear_threads)>>>(gh, n, absmax);
+    }
+    else
+    {
+        gh_absmax_listed_kernel<<<grid, dim3(k_linear_threads)>>>(gh, listed, n,
+                                                                  absmax);
+    }
     check(cudaGetLastError(), "absmax launch");
     gh_quant_kernel<<<dim3(1), dim3(1)>>>(absmax, n, out);
     check(cudaGetLastError(), "quant launch");
