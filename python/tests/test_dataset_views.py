@@ -1320,14 +1320,17 @@ def _mirrored_columns(n=60000, f=16, seed=5):
 
 @requires_cuda
 @pytest.mark.parametrize("grower", ["cuda_depthwise", "cuda_levelwise", "cuda_leafwise"])
-def test_a_device_view_fits_as_a_second_bin_of_its_rows(grower):
+@pytest.mark.parametrize("repeated", [False, True])
+def test_a_device_view_fits_as_a_second_bin_of_its_rows(grower, repeated):
     """Labels, columns and rows selected by views of one device plane give the
     model that binning those rows and columns again gives, byte for byte.
 
     The device sums gradients in fixed point at a scale it reads off the rows
     it is fitting. Read off the whole plane instead, the scale differs between
     the two routes and every gain moves in its last place, which decides the
-    winner wherever two columns cut the same rows.
+    winner wherever two columns cut the same rows. A view that names a row
+    more than once also moves that row's training score once a tree, as its
+    copies in the second bin each move once.
     """
     X, y, w = _mirrored_columns()
     names = [f"c{i}" for i in range(X.shape[1])]
@@ -1335,7 +1338,9 @@ def test_a_device_view_fits_as_a_second_bin_of_its_rows(grower):
     kept = rng.permutation(X.shape[1])[:12]
     kept = np.concatenate([np.setdiff1d(np.arange(6), kept), kept])
     kept_names = [names[c] for c in kept]
-    rows = np.unique(rng.integers(0, 40000, size=15000))
+    rows = rng.integers(0, 40000, size=15000)
+    if not repeated:
+        rows = np.unique(rows)
     pairs = {"booster.n_iters": "40", "tree.max_depth": "6", "dispatch.grower_name": grower}
     parent = bonsai.Dataset(
         X, np.zeros(len(X), np.float32), weight=w, feature_names=names, device="cuda"

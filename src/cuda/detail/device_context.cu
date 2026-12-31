@@ -1889,14 +1889,15 @@ std::vector<float> CudaDeviceContext::resident_finalize(
         renewed = resident.nodes.value.host;
         lap(prof_counters.renew_kernel_s);
     }
+    auto const n_once = static_cast<uint32_t>(resident.rows.n_once);
     data.dispatch_bins(
         [&](auto const *bins)
         {
-            route_add_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
+            route_add_kernel<<<covering_grid(n_once), dim3(k_linear_threads)>>>(
                 bins, data.n_bins_ptr(), static_cast<uint32_t>(data.key.n_rows),
                 static_cast<uint32_t>(data.key.n_feats), resident.nodes.ref(),
-                resident.learning_rate, resident.scores_at(), n, resident.rows.data(),
-                resident.rows.data());
+                resident.learning_rate, resident.scores_at(), n_once,
+                resident.rows.each_once(), resident.rows.each_once());
         });
     check(cudaGetLastError(), "resident route+add launch");
     lap(prof_counters.score_kernel_s);

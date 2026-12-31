@@ -1256,6 +1256,27 @@ TEMPLATE_TEST_CASE("CudaGrowers: a view fits as a copy of its rows",
     require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
 }
 
+// INVARIANT: device-view-scores-a-repeated-row-once
+// A view may name a row more than once, as a bootstrap does. Each copy counts
+// in the histograms, and the row's resident score moves once a tree: the
+// device adds a finished tree over the rows the view names, each one time,
+// where adding over the list lets two threads write one score and the fit
+// stops repeating itself.
+TEMPLATE_TEST_CASE("CudaGrowers: a view naming a row twice fits as a copy of its rows",
+                   "[cuda][resident][view][invariant]", CudaDepthwiseGrower,
+                   CudaObliviousGrower, CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a view fit needs a usable CUDA device");
+    auto const   data = make_regression(32768, 8, 179, /*binary=*/false,
+                                        /*weighted=*/true, /*mirrored_pairs=*/3);
+    std::mt19937 rng(7);
+    std::uniform_int_distribution<row_id_t> row(0, 16383);
+    std::vector<row_id_t>                   ids(12000);
+    std::ranges::generate(ids, [&] { return row(rng); });
+    Dataset const viewed = data.built.ds.with_rows(RowView::encode(ids, data.n_rows));
+    require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
+}
+
 // INVARIANT: device-root-spends-its-host-rows
 // A device root carries a host row list only until the engine stages it; from
 // begin_root on it is a count and sums, the shape the identity root has from
