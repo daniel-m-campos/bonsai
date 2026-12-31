@@ -110,6 +110,12 @@ A tree the device cannot hold is refused, never quietly moved to the host. All t
 
 - enforced by: [`A max_bin past the shared-memory ceiling is refused`](../tests/unit/test_cuda_grower.cpp)
 
+### device-root-cache-holds-the-identity
+
+An engine keeps the root's row list on the device between trees only when the root is every plane row in order. A list of plane length that names other rows, as a bootstrap of the plane's size does, is staged from the host each time: restored from the cache, it grew its tree over the rows of whichever plane-length root the engine staged first.
+
+- enforced by: [`CudaGrowers: a root list of plane length is staged on every tree`](../tests/unit/test_cuda_resident.cpp)
+
 ### device-root-spends-its-host-rows
 
 A device root carries a host row list only until the engine stages it; from begin_root on it is a count and sums, the shape the identity root has from the start. A tree that ends at the root therefore stamps nothing on the host, which matters in resident mode: the per-row outputs are empty there, and a stamp over the staged rows writes past them.
@@ -130,9 +136,15 @@ Model shrinkage scales the scores the device holds with one kernel whose arithme
 
 ### device-view-fits-as-its-copy
 
-A device tree's fixed-point scale follows the rows the Dataset selects, their count and their largest gradient and hessian, not the plane's. A fit on a view is therefore the fit on those rows gathered into a plane of their own, byte for byte, under the resident objective and under the host's. The rows left out here carry labels a million times larger: a scale read off the plane would spend its bits on them, and where two columns cut the same rows the tie would break one way on the view and the other on the copy.
+A device tree's fixed-point scale follows the rows the Dataset selects, not the plane's. A fit on a view is therefore the fit on those rows gathered into a plane of their own, byte for byte, under the resident objective and under the host's. The rows left out here carry labels a million times larger: a largest gradient read off the plane spends about twenty bits on them, and the two fits part. The row count's share of the scale, two bits here, is not held by this test.
 
 - enforced by: [`CudaGrowers: a view fits as a copy of its rows`](../tests/unit/test_cuda_resident.cpp)
+
+### device-view-longer-than-its-plane
+
+A view may name more rows than its plane holds, as an oversampled class or a bootstrap larger than its source does. The level growers' partition writes one entry a row of the root, so its buffers follow the root's rows: sized by the plane, the first level of such a view wrote past them.
+
+- enforced by: `../tests/unit/test_cuda_resident.cpp`
 
 ### device-view-scores-a-repeated-row-once
 
