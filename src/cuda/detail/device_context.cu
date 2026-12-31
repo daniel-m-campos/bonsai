@@ -917,6 +917,9 @@ void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
         launch_root_sums(grads.gh.data(), n);
     }
     lvl.gh_ordered.reserve(n);
+    size_t const partition_rows = std::max<size_t>(n, data.key.n_rows);
+    lvl.rows_b.reserve(partition_rows);
+    lvl.gh_b.reserve(partition_rows);
     gather(grads.gh.data(), lvl.rows.data(), n, lvl.gh_ordered.data());
     lvl.hist_timer.begin();
     launch_hist(static_cast<uint32_t>(ds.plane_n_rows()),
@@ -1017,10 +1020,8 @@ void CudaDeviceContext::partition_level(
     lvl.nl_dev.reserve(n);
     lap(prof.part_stage_s);
 
-    uint32_t const n_tiles = max_chunks * static_cast<uint32_t>(n);
-    lvl.other_rows().reserve(data.key.n_rows);
-    lvl.other_gh().reserve(data.key.n_rows);
-    PartTilesDev const tiles = lvl.part_tiles.arm(n_tiles);
+    uint32_t const     n_tiles = max_chunks * static_cast<uint32_t>(n);
+    PartTilesDev const tiles   = lvl.part_tiles.arm(n_tiles);
     lvl.part_timer.begin();
     data.dispatch_bins(
         [&](auto const *bins)

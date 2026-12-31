@@ -1277,6 +1277,27 @@ TEMPLATE_TEST_CASE("CudaGrowers: a view naming a row twice fits as a copy of its
     require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
 }
 
+// INVARIANT: device-view-longer-than-its-plane
+// A view may name more rows than its plane holds, as an oversampled class or
+// a bootstrap larger than its source does. The level growers' partition
+// writes one entry a row of the root, so its buffers follow the root's rows:
+// sized by the plane, the first level of such a view wrote past them.
+TEMPLATE_TEST_CASE(
+    "CudaGrowers: a view longer than its plane fits as a copy of its rows",
+    "[cuda][resident][view][invariant]", CudaDepthwiseGrower, CudaObliviousGrower,
+    CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a view fit needs a usable CUDA device");
+    auto const   data = make_regression(8192, 8, 181, /*binary=*/false,
+                                        /*weighted=*/true, /*mirrored_pairs=*/3);
+    std::mt19937 rng(11);
+    std::uniform_int_distribution<row_id_t> row(0, 8191);
+    std::vector<row_id_t>                   ids(3 * data.n_rows);
+    std::ranges::generate(ids, [&] { return row(rng); });
+    Dataset const viewed = data.built.ds.with_rows(RowView::encode(ids, data.n_rows));
+    require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
+}
+
 // INVARIANT: device-root-spends-its-host-rows
 // A device root carries a host row list only until the engine stages it; from
 // begin_root on it is a count and sums, the shape the identity root has from
