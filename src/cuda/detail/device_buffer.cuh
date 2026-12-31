@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -215,8 +216,11 @@ class PartTiles
 struct RowMap
 {
     DeviceBuffer<row_id_t> ids;
+    DeviceBuffer<row_id_t> once;
     size_t                 n        = 0;
+    size_t                 n_once   = 0;
     bool                   identity = true;
+    bool                   repeats  = false;
 
     RowMap() = default;
 
@@ -228,18 +232,36 @@ struct RowMap
     void stage(RowView const &view)
     {
         n        = view.size();
+        n_once   = n;
         identity = view.is_identity();
-        if (!identity)
+        repeats  = false;
+        if (identity)
         {
-            std::vector<row_id_t> const materialized = view.materialize();
-            ids.upload(materialized.data(), materialized.size());
+            return;
+        }
+        std::vector<row_id_t> listed = view.materialize();
+        ids.upload(listed.data(), listed.size());
+        if (std::ranges::adjacent_find(listed, std::greater_equal{}) == listed.end())
+        {
+            return;
+        }
+        std::ranges::sort(listed);
+        auto const again = std::ranges::unique(listed);
+        listed.erase(again.begin(), again.end());
+        repeats = listed.size() != n;
+        if (repeats)
+        {
+            n_once = listed.size();
+            once.upload(listed.data(), listed.size());
         }
     }
 
     void stage(std::span<row_id_t const> rows, size_t plane_rows)
     {
         identity = rows.empty();
+        repeats  = false;
         n        = identity ? plane_rows : rows.size();
+        n_once   = n;
         if (!identity)
         {
             ids.upload(rows.data(), rows.size());
@@ -249,6 +271,11 @@ struct RowMap
     row_id_t const *data() const
     {
         return identity ? nullptr : ids.data();
+    }
+
+    row_id_t const *each_once() const
+    {
+        return repeats ? once.data() : data();
     }
 };
 
