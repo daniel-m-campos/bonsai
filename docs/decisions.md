@@ -3661,3 +3661,48 @@ Predictions and validation histories are equal in every pair. The device cells s
 **Not covered.** No x86 host timed 2.14.0 against 2.15.0: the seconds above are a Jetson's Arm cores and its device, and the standings' hosts are x86. The M2 was not timed, because a backup was running on it. The host reading is not attributed past the fill bucket. The ten carried axes are now one minor behind their measurement; under decision 175's reopener, if the next minor also carries every axis, the one after it refreshes in full.
 
 **Reopener.** A same-pod reading on an x86 host that puts a 2.15.0 fit over 2.14.0's.
+
+## 191. A CUDA fit over a row view is the fit over a copy of its rows (adopted)
+
+**Decision.** A device tree reads its fixed-point scale from the rows the Dataset selects. `CudaDeviceContext::quantize_over` takes the fit's `RowMap`: the row count is the view's, and the largest gradient and hessian are taken over the view's rows by `gh_absmax_listed_kernel`, which follows the row list. A fit over every row passes no list and runs `gh_absmax_kernel` as before. The resident score update (`route_add_kernel`) walks `RowMap::each_once`, the rows a view names with each taken one time, where it walked the view's list. Together these make a fit over a view the fit over the same rows gathered into a plane of their own, byte for byte, on the three CUDA growers, under the device objective and the host's. Nothing changes for a fit over every row of a Dataset, and the device model hashes hold.
+
+**Why.** A production study reported it on 2.15.0: over one parent of 4.9 million rows by 512 columns, a fit through `with_labels`, `subset(columns=)` and `subset(rows=)` and a fit on the same 1.6 million rows and 256 columns binned again with `reference=` differed in 76 of 105,326 lines of the model dump and in 3 of 181,000 predictions, over 880 trees. Each route repeated itself. The first differing node split on one of two columns that hold the same sentinel with opposite signs on the same rows, so the two candidates cut the same rows apart with the sides swapped.
+
+That is not an exact tie on the device. Decision 124 sums a node's gradients as integers at a scale `2^e`, `e = min(61 - ilogb(max|g| * n), 126)`, and the finder reads a prefix sum as `double(sum) * 2^-e` and the other side as the total less that. The two mirrored candidates therefore reach the same two sums by different subtractions, and their gains agree to the last place or differ in it. Decision 16's rule, the lowest feature on equal gain, holds and decides nothing here. What differed between the routes was `e`: `n` was the plane's row count, and the maximum was taken over every plane row. Under the device objective the rows a view leaves out keep the scores of the first round, so their gradients stay at full size while the view's shrink, and they set the maximum. The view was summed at a coarser scale than its copy, the rows whose gradients fell under that scale's unit were rounded, and every gain moved in its last place. No float32 output shows that, except through the choice between two candidates that close.
+
+A question in the report was whether a tie-break on the column's position would make the two routes, and the host and the device, agree. The position rule is already the rule; the candidates were not equal. The host and the device cannot agree bit for bit by any tie-break, since the host sums floats and the device integers.
+
+**A second defect, found by the pin.** The first version of the matrix below gave a different model for every view that names a row more than once, and two fits of one such view differed from each other. With the objective on the device, `route_add_kernel` added a finished tree to the training scores over the view's list, so two threads read and wrote the score of a row named twice, and the row moved once or twice a tree by timing. At 300,000 x 64 with a 75,000-row draw with replacement, the first split of a tree read a gain of 60,303 on the view and 65,271 on the copy. It is older than this release: the 2.14.0 source gives two models for two fits of the same view. The histograms are right to count each copy; the score is one value per row, so the tree is now added once per row. `RowMap::stage` builds that list only for a view that is not strictly ascending, by one sort when the fit begins.
+
+**Measured.** A Jetson Orin Nano, one CUDA build, the source of a63031fc with and without the two changes.
+
+| check | before | after |
+|---|---|---|
+| "CudaGrowers: a view fits as a copy of its rows", three growers by two objectives | 6 of 6 fail | 6 of 6 pass |
+| "CudaGrowers: a view naming a row twice fits as a copy of its rows", the same six | 5 of 6 fail; with the scale change alone, the 3 device-objective runs fail | 6 of 6 pass |
+| `[cuda]` suite | | 119 passed, 1 skipped (the second-device case), 601,132 assertions |
+| `scripts/model_hash.py`, three CUDA growers, three runs each | `e1a5391a7beea349`, `56c3d85ec0e37094`, `d4d1539061bd3d36` | the same |
+| `test_dataset_views.py` | | 110 passed, none skipped |
+| the report's route at 300,000 x 64, 32 kept columns, a 100,000-row view, 40 trees | dump lines differing: 1,229 of 4,928, 40 of 360, 634 of 2,480 (depthwise, levelwise, leafwise) | 0, and the view's model is the copy's model from before |
+| SASS of `gh_absmax_kernel`, which a fit over every row runs | 181 lines | the same 181 lines |
+
+A matrix of view against `reference=` copy at 200,000 x 24, 30 trees: three growers, four objectives (MSE, logloss, MAE, MSE under a monotone constraint), weighted and not, three samplers, and four views (a scattered ascending quarter, a range, a sorted draw with replacement, a shuffled quarter). After the changes all 192 cells under `all_rows` and `bernoulli` give one model file per pair. All 96 cells under `mvs` differ, as they did before and by design: a view's MVS draw runs on the host with the objective on the host, a copy's on the device, and a row named twice takes one weight (decision 187).
+
+Seconds, the same Jetson, the 2.14.0 source (617b4220) against the fixed build, one process at a time with the order flipped each pair, 200 rounds at 1,000,000 x 64, the fit alone, min over four pairs:
+
+| rows fit | grower | 617b4220 | fixed | delta |
+|---|---|--:|--:|--:|
+| a scattered third of the plane | `cuda_levelwise` | 2.891 | 2.874 | -0.57% |
+| a range of four fifths | `cuda_levelwise` | 4.293 | 4.253 | -0.93% |
+| a scattered third of the plane | `cuda_depthwise` | 2.113 | 2.102 | -0.52% |
+| every row | `cuda_levelwise` | 4.726 | 4.728 | +0.04% |
+
+The fixed build read longer in 2, 1, 0 and 3 of the four pairs. A view's kernel reads the view's rows where the old one read the whole plane, so it has less to read; the fit over every row runs the kernel it ran. Predictions are equal in every pair.
+
+**On the host.** Nothing changed, and the report's question has a different answer there. A host fit over a view equals the fit over its copy at one thread: 267 of 288 cells of the same matrix on an M2 at 120,000 rows and 15 trees, the other 21 being `mvs` over the view that repeats rows. At four threads the two differ in rounding and so in near-ties (the first gain of a tree read 20381.305 against 20381.299). The cause is `fills_by_column`, which sends a node to the column fill when it holds a quarter of the plane's rows: a view's nodes are measured against the plane and its copy's against the copy, so they take different fills, and the two fills add the same gradients in a different order. With the cutoff read against the view's rows, six cells (three growers by two views at four threads) gave the copy's model. That change is not taken: the cutoff is a measured choice about how dense a node's rows are in memory, which is the plane's density, and it was not timed here. The `subset` docstring now states the host's terms.
+
+**Rejected.** Breaking ties on the feature's position: it is the rule already, and the candidates were not equal. Rounding gains before comparing them, so that candidates within a tolerance count as tied: it would move every model hash and puts a tolerance where the tree has an order. Zeroing the gradients of the rows a view leaves out, so the plane-wide maximum ignores them: it leaves the row count wrong and writes the plane every tree to save a kernel that reads only the view. Setting the scale from the rows a tree draws: a subsampled fit over every row would then change its models, and the copy of a view under a draw is scaled by all of its rows, not the drawn ones. Changing `fills_by_column` to read the view (above).
+
+**Not covered.** No x86 host or discrete card ran this; the evidence is one Jetson and its integrated device. The device arithmetic is integer sums and IEEE doubles, so the models are expected to carry, and the kernel a fit over every row runs is unchanged, but the release gate's L40S has not run the two pins. A fit over a view under 2.15.0 or earlier can differ from the same fit now where two candidates are that close, and a fit over a view with a repeated row will differ. A host fit over a view on more than one thread is still its copy's only to rounding.
+
+**Reopener.** A host user who needs a view's fit to be its copy's at many threads: time `fills_by_column` against the view's rows on an x86 host, on a sparse view, where the column fill is the route the cutoff exists to avoid.
