@@ -220,7 +220,6 @@ struct RowMap
     size_t                 n        = 0;
     size_t                 n_once   = 0;
     bool                   identity = true;
-    bool                   repeats  = false;
 
     RowMap() = default;
 
@@ -231,35 +230,29 @@ struct RowMap
 
     void stage(RowView const &view)
     {
-        n        = view.size();
-        n_once   = n;
-        identity = view.is_identity();
-        repeats  = false;
-        if (identity)
+        stage_listed(view);
+    }
+
+    void stage_each_once(RowView const &view)
+    {
+        std::vector<row_id_t> rows = stage_listed(view);
+        if (std::ranges::adjacent_find(rows, std::greater_equal{}) == rows.end())
         {
             return;
         }
-        std::vector<row_id_t> listed = view.materialize();
-        ids.upload(listed.data(), listed.size());
-        if (std::ranges::adjacent_find(listed, std::greater_equal{}) == listed.end())
+        std::ranges::sort(rows);
+        auto const again = std::ranges::unique(rows);
+        rows.erase(again.begin(), again.end());
+        n_once = rows.size();
+        if (n_once != n)
         {
-            return;
-        }
-        std::ranges::sort(listed);
-        auto const again = std::ranges::unique(listed);
-        listed.erase(again.begin(), again.end());
-        repeats = listed.size() != n;
-        if (repeats)
-        {
-            n_once = listed.size();
-            once.upload(listed.data(), listed.size());
+            once.upload(rows.data(), rows.size());
         }
     }
 
     void stage(std::span<row_id_t const> rows, size_t plane_rows)
     {
         identity = rows.empty();
-        repeats  = false;
         n        = identity ? plane_rows : rows.size();
         n_once   = n;
         if (!identity)
@@ -275,7 +268,22 @@ struct RowMap
 
     row_id_t const *each_once() const
     {
-        return repeats ? once.data() : data();
+        return n_once == n ? data() : once.data();
+    }
+
+  private:
+    std::vector<row_id_t> stage_listed(RowView const &view)
+    {
+        n        = view.size();
+        n_once   = n;
+        identity = view.is_identity();
+        if (identity)
+        {
+            return {};
+        }
+        std::vector<row_id_t> rows = view.materialize();
+        ids.upload(rows.data(), rows.size());
+        return rows;
     }
 };
 
