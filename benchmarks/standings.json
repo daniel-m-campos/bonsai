@@ -9,13 +9,25 @@
     "refreshed_for": "2.14.0",
     "as_of_decision": 188,
     "companion": "parity-2026-12.jsonl",
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
     },
-    "ab": "ab-gpu-2.14.0.jsonl"
+    "ab": "ab-gpu-2.14.0.jsonl",
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
+    }
   },
   "gpu-wide": {
     "file": "gpu-wide-2026-12.jsonl",
@@ -25,11 +37,23 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
     }
   },
   "gpu-extreme": {
@@ -40,11 +64,23 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
     }
   },
   "cpu-tall": {
@@ -55,13 +91,24 @@
     "plane": "cpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 188,
-    "hash_set": "1bb0c42bc3ba5696",
+    "hash_set": "2661ab036a191649",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
     },
-    "ab": "ab-cpu-2.14.0.jsonl"
+    "ab": "ab-cpu-2.14.0.jsonl",
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a host fit trains on the same label bytes with the loops it ran before; the host model hashes are equal at 617b4220 and a63031fc on all three growers, and 21 models across seven objectives are byte-equal; on a Jetson Orin Nano's Arm cores three host cells read 0.3 to 0.4% longer over four interleaved pairs, two of them read 0.1% longer over three profiled pairs, and no x86 host timed the pair",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "depthwise",
+        "before": "f798c1010c459ccc",
+        "after": "f798c1010c459ccc"
+      }
+    }
   },
   "cpu-wide": {
     "file": "cpu-wide-2026-12.jsonl",
@@ -71,11 +118,22 @@
     "plane": "cpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "1bb0c42bc3ba5696",
+    "hash_set": "2661ab036a191649",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a host fit trains on the same label bytes with the loops it ran before; the host model hashes are equal at 617b4220 and a63031fc on all three growers, and 21 models across seven objectives are byte-equal; on a Jetson Orin Nano's Arm cores three host cells read 0.3 to 0.4% longer over four interleaved pairs, two of them read 0.1% longer over three profiled pairs, and no x86 host timed the pair",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "depthwise",
+        "before": "f798c1010c459ccc",
+        "after": "f798c1010c459ccc"
+      }
     }
   },
   "gpu-early-stop": {
@@ -86,11 +144,23 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
     }
   },
   "quality-grinsztajn": {
@@ -101,11 +171,22 @@
     "refreshed_for": "2.14.0",
     "as_of_decision": 92,
     "sha_partial": true,
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a host fit trains on the same label bytes with the loops it ran before; the host model hashes are equal at 617b4220 and a63031fc on all three growers, and 21 models across seven objectives are byte-equal; on a Jetson Orin Nano's Arm cores three host cells read 0.3 to 0.4% longer over four interleaved pairs, two of them read 0.1% longer over three profiled pairs, and no x86 host timed the pair",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "depthwise",
+        "before": "f798c1010c459ccc",
+        "after": "f798c1010c459ccc"
+      }
     }
   },
   "quality-grinsztajn-gpu": {
@@ -116,11 +197,23 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 129,
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
     }
   },
   "quality-grinsztajn-leaf-capped-gpu": {
@@ -131,19 +224,31 @@
     "plane": "gpu",
     "as_of_decision": 130,
     "refreshed_for": "2.14.0",
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
     }
   },
   "code": {
     "file": "code-metrics-2026-12.jsonl",
-    "sha": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+    "sha": "a63031fc9a688445275fe90f244fbe5099377407",
     "host": null,
     "date": null,
-    "refreshed_for": "2.14.0",
+    "refreshed_for": "2.15.0",
     "as_of_decision": 92,
     "sha_partial": true
   },
@@ -155,11 +260,23 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 108,
-    "hash_set": "5c04fb4a103dd325",
+    "hash_set": "5a762152c4391b31",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
       "catboost": "1.2.10"
+    },
+    "carried_forward": {
+      "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
+      "stamped_at": "a63031fc",
+      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "evidence": {
+        "kind": "model-hash",
+        "grower": "cuda_depthwise",
+        "before": "e1a5391a7beea349",
+        "after": "e1a5391a7beea349",
+        "host": "Jetson Orin Nano, one CUDA build per sha"
+      }
     }
   }
 }
