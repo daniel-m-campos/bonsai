@@ -861,8 +861,7 @@ uint32_t CudaDeviceContext::stage_drawn_rows(MvsDraw const &draw)
     grads.row_weights.reserve(n_rows);
     weigh_rows(draw, n_rows, grads.gh.data(), grads.run_sums, grads.derived_reg,
                grads.row_weights.data());
-    launch_gh_quant(grads.gh.data(), nullptr, n_rows, grads.absmax.data(),
-                    grads.quant.data());
+    quantize_over(resident.rows);
     grads.weighted_by_draw = true;
     lvl.rows.reserve(n_rows);
     ++prof_counters.root_draws;
@@ -1692,7 +1691,7 @@ bool CudaDeviceContext::resident_begin(Dataset const &ds, DeviceObjective object
     resident.n_targets     = k;
     resident.active        = 0;
     resident.learning_rate = learning_rate;
-    resident.rows.stage(ds.row_view());
+    resident.rows.stage_each_once(ds.row_view());
     resident.armed = true;
     return true;
 }
