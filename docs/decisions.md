@@ -3626,3 +3626,38 @@ A second L40S pod (an EPYC 9354 host) ran the same steps at 67d33041, after the 
 **Not covered.** The requester's sizes, about 5 million rows by 2,000 columns, and their card: the device reading is one L40S at 2,000,000 x 256. The device cases skip on a host with no device, so the checks on a pull request do not run them.
 
 **Reopener.** A device run in which a relabeled fit differs from the fit on a second device bin. A study whose row views are small and many enough for the plane-length label block of each relabel to show in its memory. A request to share the plane across feature lists as well, where a column selection gathers its own plane today.
+
+## 190. 2.15.0 carries every timing and quality axis of the standings from 2.14.0's refresh on byte identity, with the fit's seconds read on a Jetson and on no x86 host (adopted)
+
+**Decision.** The 2.15.0 standings keep the measurement 2.14.0's refresh took at 617b4220 on ten axes (cpu-tall, cpu-wide, quality-grinsztajn, gpu-tall, gpu-wide, gpu-extreme, gpu-early-stop, gpu-shap, quality-grinsztajn-gpu, quality-grinsztajn-leaf-capped-gpu), each under a carried-forward stamp at a63031fc with model-hash evidence. The code axis is measured at a63031fc. The release holds one feature, `Dataset.with_labels`, and one change to existing code: a fit reads its labels from the binned Dataset, where the Python binding held a second host copy (decision 189). Decision 175 has a minor release refresh every axis. This one does not, on the maintainer's call: every axis was measured for 2.14.0 on 2026-12-30, about a day before this release, and no model hash moves on the host or the device.
+
+**Why.** No standings cell calls `with_labels`. The label change does run in every cell, since each cell builds a Dataset and the early-stopping cells score a validation set, but it runs outside the rounds: a fit trains on the same label bytes, a device fit uploads them as it did, and each Dataset is built with one label copy less. A refresh would have rented a GPU pod and a CPU pod for about three hours to time the kernels and loops those pods timed a day earlier, on whichever hosts they drew.
+
+**Measured: identity.** At 617b4220, which 2.14.0's rows were measured at, and at a63031fc:
+
+| check | host | result |
+|---|---|---|
+| `scripts/model_hash.py`, depthwise, leafwise, levelwise | M2 | `f798c1010c459ccc`, `10b7b8e8a1b324f8`, `835518e76e3f2cb0` at both |
+| `scripts/model_hash.py`, cuda_depthwise, cuda_levelwise, cuda_leafwise, three runs each | Jetson Orin Nano, one CUDA build per sha | `e1a5391a7beea349`, `56c3d85ec0e37094`, `d4d1539061bd3d36` at both |
+| 21 host models, seven objectives by three growers, 20,000 x 20 | M2 | model files and predictions byte-equal at both |
+
+Decision 189 adds 720 fits through the package that equal the 2.14.0 wheel's model files and predictions, 48 of them with a validation set whose loss history is equal as well, and the device suites on an L40S at 67d33041, whose source is a63031fc's.
+
+**Measured: seconds.** A Jetson Orin Nano with one build per sha, one fit process at a time, the two builds alternating and their order flipped each pair. A process times the Dataset build and the fit together and keeps the shorter of two; host cells run 4 threads. Min over four pairs:
+
+| cell | grower | 617b4220 | a63031fc | delta |
+|---|---|--:|--:|--:|
+| device, 1,000,000 x 64, 100 rounds | `cuda_levelwise` | 2.135 | 2.136 | +0.05% |
+| device, the same with a 200,000-row validation Dataset | `cuda_levelwise` | 2.197 | 2.202 | +0.20% |
+| device, 1,000,000 x 64, 100 rounds | `cuda_depthwise` | 1.853 | 1.847 | -0.31% |
+| host, 400,000 x 254, 60 rounds | levelwise | 11.222 | 11.265 | +0.38% |
+| host, the same with an 80,000-row validation Dataset | levelwise | 11.425 | 11.457 | +0.28% |
+| host, 400,000 x 254, 60 rounds | depthwise | 20.221 | 20.298 | +0.38% |
+
+Predictions and validation histories are equal in every pair. The device cells split by sign, 5 of 12 pairs longer. The host cells read longer in 11 of 12 pairs. Three further pairs of the two host cells without a validation set, with the profile counters on, read +0.06% depthwise and +0.09% levelwise over the two fits of a process, with 3 of 6 pairs longer: the grow phase reads +0.07% and +0.19%, the fill inside it +0.06% and +0.21%, and the time outside the grow phase, which holds the Dataset build, reads 1.702 s before and 1.702 s after on depthwise, and 1.718 s and 1.700 s on levelwise. So on these Arm cores a host fit reads 0.1 to 0.4% longer, and what moves is the fill, whose source the release does not touch. Decision 188 read a shift of that size on x86 as unchanged fill code placed differently, with a sign that depends on the part. This entry did not disassemble the two builds, so that reading is not established here.
+
+**Rejected.** A full refresh: about three hours of a GPU pod and a CPU pod to time code the pods timed a day earlier. Carrying on the hashes with the seconds unread: a change that holds every hash can still move a timing (decision 175), and this one reads 0.3 to 0.4% on one host.
+
+**Not covered.** No x86 host timed 2.14.0 against 2.15.0: the seconds above are a Jetson's Arm cores and its device, and the standings' hosts are x86. The M2 was not timed, because a backup was running on it. The host reading is not attributed past the fill bucket. The ten carried axes are now one minor behind their measurement; under decision 175's reopener, if the next minor also carries every axis, the one after it refreshes in full.
+
+**Reopener.** A same-pod reading on an x86 host that puts a 2.15.0 fit over 2.14.0's.
