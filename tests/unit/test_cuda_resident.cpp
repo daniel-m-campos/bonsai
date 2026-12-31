@@ -67,6 +67,31 @@ struct RegData
     }
 };
 
+// Columns 2p and 2p + 1 take one sentinel with opposite signs on the same
+// rows, and those rows' signal moves, so a cut on either column sends the same
+// rows apart and the two candidates score the same split.
+void mirror_pairs(detail::ColumnBatch &batch, std::vector<float> &raw,
+                  std::vector<float> &signal, size_t pairs, std::mt19937 &rng)
+{
+    constexpr float                       k_sentinel = 5.9e11F;
+    std::uniform_real_distribution<float> u(0.0F, 1.0F);
+    size_t const                          nf = batch.features.size();
+    for (size_t p = 0; p < pairs; ++p)
+    {
+        for (size_t r = 0; r < signal.size(); ++r)
+        {
+            if (u(rng) < 0.2F)
+            {
+                batch.features[2 * p][r]       = -k_sentinel;
+                batch.features[(2 * p) + 1][r] = k_sentinel;
+                raw[(r * nf) + (2 * p)]        = -k_sentinel;
+                raw[(r * nf) + (2 * p) + 1]    = k_sentinel;
+                signal[r] += static_cast<float>(p + 1);
+            }
+        }
+    }
+}
+
 // A linear-signal regression scenario with light noise: comfortably above the
 // engine's device cutoff so the device path (and thus resident mode)
 // really runs, and learnable enough that r2 is a meaningful sanity gate.
@@ -74,7 +99,7 @@ struct RegData
 // label stream so the same seed yields identical features/labels with and
 // without them (the "weights actually change the model" A/B relies on that).
 RegData make_regression(size_t n, size_t nf, uint32_t seed, bool binary = false,
-                        bool weighted = false)
+                        bool weighted = false, size_t mirrored_pairs = 0)
 {
     std::mt19937                          rng(seed);
     std::uniform_real_distribution<float> u(0.0F, 1.0F);
@@ -106,6 +131,7 @@ RegData make_regression(size_t n, size_t nf, uint32_t seed, bool binary = false,
         }
         signal[r] = s + noise(rng);
     }
+    mirror_pairs(batch, raw, signal, mirrored_pairs, rng);
     if (binary)
     {
         std::vector<float> sorted = signal;
@@ -351,17 +377,24 @@ void require_paths_agree(BothPaths const &both, std::vector<float> const &y,
 }
 
 template <typename G, typename BoosterT = Booster<MSEObjective, G, AllRowsSampler>>
-std::vector<uint8_t> fit_bytes(Config cfg, RegData const &data, size_t iters,
-                               bool host_forced)
+std::vector<uint8_t> fit_bytes_on(Dataset const &ds, Config cfg, RegData const &data,
+                                  size_t iters, bool host_forced)
 {
     cfg.dispatch.grower_name   = std::string{impl_name<G>::value};
     test::ScopedEnv const host = test::host_objective(host_forced);
     BoosterT              booster{cfg};
     for (size_t i = 0; i < iters; ++i)
     {
-        booster.update_one_iter(data.built.ds);
+        booster.update_one_iter(ds);
     }
     return io::save_booster_bytes(booster, data.built.mappers, cfg);
+}
+
+template <typename G, typename BoosterT = Booster<MSEObjective, G, AllRowsSampler>>
+std::vector<uint8_t> fit_bytes(Config const &cfg, RegData const &data, size_t iters,
+                               bool host_forced)
+{
+    return fit_bytes_on<G, BoosterT>(data.built.ds, cfg, data, iters, host_forced);
 }
 
 // A booster fit through `view` rather than over the whole plane, predicted on
@@ -1171,6 +1204,56 @@ TEST_CASE("A resident view leaves the scores of rows outside it alone",
     INFO("inside r2=" << r2_over(res, data.y, ids)
                       << " outside r2=" << r2_over(res, data.y, outside));
     REQUIRE(r2_over(res, data.y, ids) > 0.9);
+}
+
+namespace
+{
+
+// The saved fits over `viewed` and over its rows gathered into a plane of
+// their own, which a view promises are one model.
+template <typename G>
+void require_fits_as_its_copy(Dataset const &viewed, RegData const &data,
+                              bool host_forced)
+{
+    CAPTURE(host_forced);
+    Config const  cfg    = std::same_as<G, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
+    Dataset const copied = viewed.materialize();
+    REQUIRE(copied.plane_n_rows() == viewed.view_n_rows());
+    REQUIRE(fit_bytes_on<G>(viewed, cfg, data, 40, host_forced) ==
+            fit_bytes_on<G>(copied, cfg, data, 40, host_forced));
+}
+
+} // namespace
+
+// INVARIANT: device-view-fits-as-its-copy
+// A device tree's fixed-point scale follows the rows the Dataset selects,
+// their count and their largest gradient and hessian, not the plane's. A fit
+// on a view is therefore the fit on those rows gathered into a plane of their
+// own, byte for byte, under the resident objective and under the host's. The
+// rows left out here carry labels a million times larger: a scale read off
+// the plane would spend its bits on them, and where two columns cut the same
+// rows the tie would break one way on the view and the other on the copy.
+TEMPLATE_TEST_CASE("CudaGrowers: a view fits as a copy of its rows",
+                   "[cuda][resident][view][invariant]", CudaDepthwiseGrower,
+                   CudaObliviousGrower, CudaLeafwiseGrower)
+{
+    test::skip_without_cuda("a view fit needs a usable CUDA device");
+    constexpr row_id_t k_first_left_out = 24576;
+    auto const         data   = make_regression(32768, 8, 173, /*binary=*/false,
+                                                /*weighted=*/true, /*mirrored_pairs=*/3);
+    std::vector<float> labels = data.y;
+    for (size_t r = k_first_left_out; r < labels.size(); ++r)
+    {
+        labels[r] *= 1e6F;
+    }
+    std::vector<row_id_t> ids;
+    for (row_id_t r = 0; r < k_first_left_out; r += 3)
+    {
+        ids.push_back(r);
+    }
+    Dataset const viewed =
+        data.built.ds.with_labels(labels).with_rows(RowView::encode(ids, data.n_rows));
+    require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
 }
 
 // INVARIANT: device-root-spends-its-host-rows

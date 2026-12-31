@@ -773,13 +773,11 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
         auto       lap = prof_counters.lap();
         auto const n   = static_cast<uint32_t>(resident.n_rows);
         grads.gh.reserve(resident.n_rows);
-        grads.absmax.reserve(1);
-        grads.quant.reserve(1);
         gh_from_scores(resident.objective, resident.weighted, resident.scores_at(),
                        resident.labels_at(),
                        resident.weighted ? resident.weights.data() : nullptr, n,
                        grads.gh.data());
-        launch_gh_quant(grads.gh.data(), n, grads.absmax.data(), grads.quant.data());
+        quantize_over(resident.rows);
         lap(prof_counters.obj_kernel_s);
         return;
     }
@@ -788,11 +786,22 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
     grads.grad_raw.upload(grad.data(), grad.size());
     grads.hess_raw.upload(hess.data(), hess.size());
     grads.gh.reserve(grad.size());
+    interleave(grads.grad_raw.data(), grads.hess_raw.data(), n, grads.gh.data());
+    if (grads.rows_key != ds.fit_identity())
+    {
+        grads.rows.stage(ds.row_view());
+        grads.rows_key = ds.fit_identity();
+    }
+    quantize_over(grads.rows);
+    lap(prof_counters.gh_upload_s);
+}
+
+void CudaDeviceContext::quantize_over(RowMap const &fit_rows)
+{
     grads.absmax.reserve(1);
     grads.quant.reserve(1);
-    interleave(grads.grad_raw.data(), grads.hess_raw.data(), n, grads.gh.data());
-    launch_gh_quant(grads.gh.data(), n, grads.absmax.data(), grads.quant.data());
-    lap(prof_counters.gh_upload_s);
+    launch_gh_quant(grads.gh.data(), fit_rows.data(), static_cast<uint32_t>(fit_rows.n),
+                    grads.absmax.data(), grads.quant.data());
 }
 
 bool CudaDeviceContext::lists_whole_plane(SplitInput const &root) const
@@ -859,7 +868,8 @@ uint32_t CudaDeviceContext::stage_drawn_rows(MvsDraw const &draw)
     grads.row_weights.reserve(n_rows);
     weigh_rows(draw, n_rows, grads.gh.data(), grads.run_sums, grads.derived_reg,
                grads.row_weights.data());
-    launch_gh_quant(grads.gh.data(), n_rows, grads.absmax.data(), grads.quant.data());
+    launch_gh_quant(grads.gh.data(), nullptr, n_rows, grads.absmax.data(),
+                    grads.quant.data());
     grads.weighted_by_draw = true;
     lvl.rows.reserve(n_rows);
     ++prof_counters.root_draws;
