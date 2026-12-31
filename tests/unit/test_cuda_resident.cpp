@@ -1226,13 +1226,13 @@ void require_fits_as_its_copy(Dataset const &viewed, RegData const &data,
 } // namespace
 
 // INVARIANT: device-view-fits-as-its-copy
-// A device tree's fixed-point scale follows the rows the Dataset selects,
-// their count and their largest gradient and hessian, not the plane's. A fit
-// on a view is therefore the fit on those rows gathered into a plane of their
-// own, byte for byte, under the resident objective and under the host's. The
-// rows left out here carry labels a million times larger: a scale read off
-// the plane would spend its bits on them, and where two columns cut the same
-// rows the tie would break one way on the view and the other on the copy.
+// A device tree's fixed-point scale follows the rows the Dataset selects, not
+// the plane's. A fit on a view is therefore the fit on those rows gathered
+// into a plane of their own, byte for byte, under the resident objective and
+// under the host's. The rows left out here carry labels a million times
+// larger: a largest gradient read off the plane spends about twenty bits on
+// them, and the two fits part. The row count's share of the scale, two bits
+// here, is not held by this test.
 TEMPLATE_TEST_CASE("CudaGrowers: a view fits as a copy of its rows",
                    "[cuda][resident][view][invariant]", CudaDepthwiseGrower,
                    CudaObliviousGrower, CudaLeafwiseGrower)
