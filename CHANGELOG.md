@@ -4,6 +4,10 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-12-30
+
+A minor release for one feature. `Dataset.with_labels` gives a binned Dataset other labels and weights over the plane it already holds, on the host or on the device, so a study that fits several targets or weightings over one matrix bins it once (decision 189). A Dataset also holds one host copy of its labels where the Python binding held two. No model hash moves on the host or the device, so every timing and quality axis of the standings keeps the measurement 2.14.0's refresh took a day earlier, carried forward on that evidence. On a Jetson Orin Nano against 2.14.0's source, device fits read within 0.3% either way and host fits 0.3 to 0.4% longer on its Arm cores; no x86 host timed the pair (decision 190).
+
 ### Added
 
 - **`Dataset.with_labels(y, weight=...)` gives a binned Dataset other labels and weights without binning its features again.** The result shares the plane, the cut points and the feature names of the Dataset it is called on, on the host or on the device, so a study that fits several targets or weightings over one matrix holds one plane where it held one per target. `weight` left out keeps the weights, an array replaces them and `None` clears them. `y` and `weight` are in the row order of the Dataset the method is called on, so a row view takes one row of labels per selected row, and the result composes with `subset` and `reorder` in either order, trains, and serves as an `eval_set`. A fit on it is the fit `Dataset(X, y, weight=w, reference=base)` gives, byte for byte on the three host growers and on the three CUDA growers. On an M2 at 1,000,000 x 256 and 255 bins, a second target costs 0.001 s and 4 MB of labels where a second bin by `reference=` costs 0.58 to 0.65 s and 257 MB. On an L40S at 2,000,000 x 256, four further targets add no device memory where four second bins add 1,600 MiB. The Dataset it is called on is unchanged, and no model moves ([decision 189](docs/decisions.md#189-a-dataset-takes-other-labels-and-weights-over-the-plane-it-already-binned-adopted)).
