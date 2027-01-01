@@ -986,6 +986,53 @@ def test_a_rewritten_dataset_keeps_the_host_matrix_of_its_rows():
             np.testing.assert_array_equal(foreign.predict(rewrite), foreign.predict(X_same))
 
 
+# INVARIANT: subset-raw-rows-gather-on-first-read
+def test_a_column_subset_gathers_its_raw_rows_on_the_first_read():
+    """subset(columns=) copies no raw rows when it is made: it keeps its
+    selection of the parent's array and gathers the floats the first time
+    something reads raw rows, once. So an edit to the array after the subset
+    is made and before that read is what a model of other cuts predicts on,
+    and an edit after the read is not."""
+    rng = np.random.default_rng(12)
+    X = rng.normal(size=(900, 4)).astype(np.float32)
+    y = (X[:, 0] - X[:, 3] + rng.normal(0, 0.3, len(X))).astype(np.float32)
+    picked = np.arange(100, 700, 3)
+    kept = [3, 0]
+    foreign = bonsai.train(_READ_PAIRS, np.ascontiguousarray(X[:300][:, kept]), y[:300])
+    subset = bonsai.Dataset(X, y).subset(rows=picked, columns=kept)
+
+    X[picked[:50], 3] += 2.0
+    at_first_read = np.ascontiguousarray(X[np.ix_(picked, kept)])
+    np.testing.assert_array_equal(foreign.predict(subset), foreign.predict(at_first_read))
+
+    X[picked[:50], 0] -= 2.0
+    np.testing.assert_array_equal(foreign.predict(subset), foreign.predict(at_first_read))
+
+
+def test_a_subset_of_a_column_subset_reads_the_first_array():
+    """Selections compose before anything is gathered: a subset of a column
+    subset names rows and columns of the array the first Dataset was built
+    from, and its raw rows are that array's."""
+    rng = np.random.default_rng(13)
+    X = rng.normal(size=(900, 5)).astype(np.float32)
+    y = (X[:, 1] + X[:, 4] + rng.normal(0, 0.3, len(X))).astype(np.float32)
+    outer_rows = np.arange(50, 850)
+    inner_rows = rng.permutation(len(outer_rows))[:300]
+    nested = (
+        bonsai.Dataset(X, y, max_bin=400)
+        .subset(rows=outer_rows, columns=[4, 2, 1])
+        .subset(rows=inner_rows, columns=[2, 0])
+    )
+    X_same = np.ascontiguousarray(X[np.ix_(outer_rows[inner_rows], [1, 4])])
+    y_same = y[outer_rows[inner_rows]]
+    foreign = bonsai.train(_READ_PAIRS, X_same[:100], y_same[:100])
+
+    np.testing.assert_array_equal(foreign.predict(nested), foreign.predict(X_same))
+    fit = bonsai.train(_READ_PAIRS, nested, eval_set=nested)
+    direct = bonsai.train(_READ_PAIRS, nested, eval_set=(X_same, y_same))
+    assert fit.eval_history == direct.eval_history
+
+
 @pytest.mark.parametrize(
     ("name", "idx"),
     [
