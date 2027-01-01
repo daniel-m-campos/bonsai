@@ -593,13 +593,21 @@ NodeTotals CudaDeviceContext::fetch_root_sums()
     return {.sum_grad = sums.x, .sum_hess = sums.y};
 }
 
+void CudaDeviceContext::finish_kernels_for_profile() const
+{
+    if (prof_counters.enabled)
+    {
+        check(cudaDeviceSynchronize(), "profile wait");
+    }
+}
+
 void CudaDeviceContext::wait_for_profile(ProfileCounters::Lap &lap)
 {
     if (!prof_counters.enabled)
     {
         return;
     }
-    check(cudaDeviceSynchronize(), "profile wait");
+    finish_kernels_for_profile();
     lap(prof_counters.gpu_wait_s);
     lvl.prof_read(prof_counters);
 }
@@ -770,14 +778,16 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
     grads.weighted_by_draw = false;
     if (resident.armed)
     {
-        auto       lap = prof_counters.lap();
-        auto const n   = static_cast<uint32_t>(resident.n_rows);
+        auto lap = prof_counters.lap();
+        wait_for_profile(lap);
+        auto const n = static_cast<uint32_t>(resident.n_rows);
         grads.gh.reserve(resident.n_rows);
         gh_from_scores(resident.objective, resident.weighted, resident.scores_at(),
                        resident.labels_at(),
                        resident.weighted ? resident.weights.data() : nullptr, n,
                        grads.gh.data());
         quantize_over(resident.rows);
+        finish_kernels_for_profile();
         lap(prof_counters.obj_kernel_s);
         return;
     }
@@ -1871,6 +1881,7 @@ std::vector<float> CudaDeviceContext::resident_finalize(
     std::span<CudaHistogramEngine::ResidentNode const> nodes)
 {
     auto lap = prof_counters.lap();
+    wait_for_profile(lap);
     resident.nodes.stage(nodes);
 
     auto const         n = static_cast<uint32_t>(resident.rows.n);
@@ -1893,6 +1904,7 @@ std::vector<float> CudaDeviceContext::resident_finalize(
                 resident.rows.each_once(), resident.rows.each_once());
         });
     check(cudaGetLastError(), "resident route+add launch");
+    finish_kernels_for_profile();
     lap(prof_counters.score_kernel_s);
     return renewed;
 }
@@ -2062,11 +2074,13 @@ void CudaDeviceContext::resident_shrink(float factor, float anchor)
     {
         return;
     }
-    auto       lap = prof_counters.lap();
-    auto const n   = static_cast<uint32_t>(resident.n_rows);
+    auto lap = prof_counters.lap();
+    wait_for_profile(lap);
+    auto const n = static_cast<uint32_t>(resident.n_rows);
     score_shrink_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
         resident.scores_at(), n, factor, anchor);
     check(cudaGetLastError(), "resident score shrink launch");
+    finish_kernels_for_profile();
     lap(prof_counters.score_kernel_s);
 }
 
