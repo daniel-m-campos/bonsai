@@ -376,6 +376,7 @@ struct CudaDeviceContext
                         std::span<RowSeg const> segs, uint32_t const *rows,
                         char const *label);
     NodeTotals                              fetch_root_sums();
+    void                                    finish_kernels_for_profile() const;
     void                                    wait_for_profile(ProfileCounters::Lap &lap);
     void                                    note_plane(bool tiled, size_t shared);
     void                                    note_quant();
