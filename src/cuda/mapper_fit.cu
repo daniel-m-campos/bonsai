@@ -144,6 +144,11 @@ void fit_empty_sample(std::vector<std::optional<BinMapper>> &slots,
     }
 }
 
+bool every_column_given(std::span<std::optional<BinMapper> const> slots)
+{
+    return std::ranges::all_of(slots, [](auto const &s) { return s.has_value(); });
+}
+
 void fit_columns(DeviceMatrix const &X, uint32_t const *rows, uint32_t m,
                  BinMapperConfig const                 &cfg,
                  std::vector<std::optional<BinMapper>> &slots)
@@ -157,6 +162,10 @@ void fit_columns(DeviceMatrix const &X, uint32_t const *rows, uint32_t m,
     for (size_t col0 = 0; col0 < X.n_feats; col0 += width)
     {
         auto const w = static_cast<uint32_t>(std::min<size_t>(width, X.n_feats - col0));
+        if (every_column_given(std::span{slots}.subspan(col0, w)))
+        {
+            continue;
+        }
         fit_chunk(X, rows, m, static_cast<uint32_t>(col0), w, budget, scratch, decomp);
         for (uint32_t j = 0; j < w; ++j)
         {
@@ -174,16 +183,11 @@ void fit_columns(DeviceMatrix const &X, uint32_t const *rows, uint32_t m,
     decomp.print(X.n_feats, m, width);
 }
 
-} // namespace
-
-BinMappers cuda_fit_mappers(DeviceMatrix const      &X,
-                            std::vector<std::string> feature_names,
-                            BinMapperConfig const &cfg, BinEdges const &bin_edges)
+void fit_open_columns(DeviceMatrix const &X, BinMapperConfig const &cfg,
+                      std::vector<std::optional<BinMapper>> &slots)
 {
-    detail::IngestProfiler::Lap lap;
-    auto                        slots = mappers_from_edges(bin_edges, X.n_feats);
-    auto const                  rows  = bin_sample_rows(X.n_rows, cfg);
-    auto const m = static_cast<uint32_t>(rows.empty() ? X.n_rows : rows.size());
+    auto const rows = bin_sample_rows(X.n_rows, cfg);
+    auto const m    = static_cast<uint32_t>(rows.empty() ? X.n_rows : rows.size());
     DeviceBuffer<uint32_t> row_ids;
     if (!rows.empty())
     {
@@ -192,10 +196,22 @@ BinMappers cuda_fit_mappers(DeviceMatrix const      &X,
     if (m == 0)
     {
         fit_empty_sample(slots, cfg);
+        return;
     }
-    else
+    fit_columns(X, rows.empty() ? nullptr : row_ids.data(), m, cfg, slots);
+}
+
+} // namespace
+
+BinMappers cuda_fit_mappers(DeviceMatrix const      &X,
+                            std::vector<std::string> feature_names,
+                            BinMapperConfig const &cfg, BinEdges const &bin_edges)
+{
+    detail::IngestProfiler::Lap lap;
+    auto                        slots = mappers_from_edges(bin_edges, X.n_feats);
+    if (!every_column_given(slots))
     {
-        fit_columns(X, rows.empty() ? nullptr : row_ids.data(), m, cfg, slots);
+        fit_open_columns(X, cfg, slots);
     }
     lap(detail::IngestProfiler::instance().fit_s);
     return BinMappers::from_mappers(resolve_mappers(slots), std::move(feature_names));
