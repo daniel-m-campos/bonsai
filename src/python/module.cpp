@@ -81,12 +81,13 @@ nb::ndarray<nb::numpy, T> to_numpy(std::unique_ptr<std::vector<T>> out,
     return owning_array<nb::ndarray<nb::numpy, T>>(std::move(out), shape);
 }
 
-array_2d gather_matrix(array_2d const &x, std::span<bonsai::row_id_t const> rows,
-                       std::span<bonsai::feature_id_t const> columns)
+std::vector<float> gather_cells(array_2d const                       &x,
+                                std::span<bonsai::row_id_t const>     rows,
+                                std::span<bonsai::feature_id_t const> columns)
 {
-    size_t const width = x.shape(1);
-    auto   out  = std::make_unique<std::vector<float>>(rows.size() * columns.size());
-    float *cell = out->data();
+    size_t const       width = x.shape(1);
+    std::vector<float> out(rows.size() * columns.size());
+    float             *cell = out.data();
     for (bonsai::row_id_t const r : rows)
     {
         float const *row = x.data() + (static_cast<size_t>(r) * width);
@@ -95,20 +96,80 @@ array_2d gather_matrix(array_2d const &x, std::span<bonsai::row_id_t const> rows
             *cell++ = row[f];
         }
     }
-    return owning_array<array_2d>(std::move(out), {rows.size(), columns.size()});
+    return out;
 }
 
-bonsai::cli::FeatureBuffer borrow_features(std::optional<array_2d> const &x)
+bonsai::cli::FeatureBuffer borrow_features(std::span<float const> cells, size_t n_rows,
+                                           size_t n_features)
 {
-    if (!x)
-    {
-        return {};
-    }
-    return {.data       = {},
-            .borrowed   = std::span{x->data(), x->size()},
-            .n_rows     = x->shape(0),
-            .n_features = x->shape(1)};
+    return {.data = {}, .borrowed = cells, .n_rows = n_rows, .n_features = n_features};
 }
+
+// ffi: borrowed() runs inside a fit, after nb::gil_scoped_release, so it
+// gathers into a plain vector and builds no Python object. array() wraps that
+// vector in an ndarray and is for callers that hold the GIL.
+class RawRows
+{
+  public:
+    explicit RawRows(array_2d given) : source_(std::move(given)) {}
+
+    RawRows(RawRows const &parent, std::span<bonsai::row_id_t const> rows,
+            std::span<bonsai::feature_id_t const> columns)
+        : source_(parent.source_), rows_(rows.begin(), rows.end()),
+          columns_(columns.begin(), columns.end()), selects_(true)
+    {
+        if (!parent.selects_)
+        {
+            return;
+        }
+        for (bonsai::row_id_t &r : rows_)
+        {
+            r = parent.rows_[r];
+        }
+        for (bonsai::feature_id_t &f : columns_)
+        {
+            f = parent.columns_[f];
+        }
+    }
+
+    bonsai::cli::FeatureBuffer borrowed() const
+    {
+        if (!selects_)
+        {
+            return borrow_features(std::span{source_.data(), source_.size()},
+                                   source_.shape(0), source_.shape(1));
+        }
+        std::call_once(gathered_once_,
+                       [this] { gathered_ = gather_cells(source_, rows_, columns_); });
+        return borrow_features(gathered_, rows_.size(), columns_.size());
+    }
+
+    array_2d const &array() const
+    {
+        if (!selects_)
+        {
+            return source_;
+        }
+        std::call_once(wrapped_once_,
+                       [this]
+                       {
+                           bonsai::cli::FeatureBuffer const cells = borrowed();
+                           wrapped_ = array_2d{cells.borrowed.data(),
+                                               {cells.n_rows, cells.n_features}};
+                       });
+        return *wrapped_;
+    }
+
+  private:
+    array_2d                          source_;
+    std::vector<bonsai::row_id_t>     rows_;
+    std::vector<bonsai::feature_id_t> columns_;
+    bool                              selects_ = false;
+    mutable std::once_flag            gathered_once_;
+    mutable std::vector<float>        gathered_;
+    mutable std::once_flag            wrapped_once_;
+    mutable std::optional<array_2d>   wrapped_;
+};
 
 template <typename T, typename Fill>
 nb::ndarray<nb::numpy, T> emit(std::initializer_list<size_t> shape, Fill &&fill)
@@ -772,7 +833,10 @@ class Dataset
         {
             device_id_ = dev_id;
         }
-        x_          = xarg.host;
+        if (xarg.host)
+        {
+            x_ = std::make_shared<RawRows const>(*xarg.host);
+        }
         n_features_ = xarg.n_features;
     }
 
@@ -788,17 +852,20 @@ class Dataset
     {
     }
 
-    Dataset(bonsai::Dataset gathered, std::optional<array_2d> x,
+    Dataset(bonsai::Dataset gathered, std::shared_ptr<RawRows const> x,
             bonsai::BinMapperConfig cfg, std::optional<uint32_t> device_id)
         : x_(std::move(x)), n_features_(gathered.n_features()),
           device_id_(gathered.ingest_plane() != nullptr ? device_id : std::nullopt),
           bin_cfg_(cfg)
     {
         loaded_->mappers = gathered.mappers();
-        loaded_->train   = bonsai::cli::LabeledData{
-              .dataset  = std::move(gathered),
-              .features = borrow_features(x_),
-              .labels   = {},
+        bonsai::cli::FeatureBuffer unread;
+        unread.n_rows     = gathered.view_n_rows();
+        unread.n_features = gathered.n_features();
+        loaded_->train    = bonsai::cli::LabeledData{
+               .dataset  = std::move(gathered),
+               .features = std::move(unread),
+               .labels   = {},
         };
     }
 
@@ -819,9 +886,8 @@ class Dataset
                 parse_index_selection<bonsai::feature_id_t>(columns, names.size(),
                                                             column_axis(names));
             require_distinct_columns(keep, names);
-            return {narrowed.bins().select_features(keep),
-                    narrowed.gathered_matrix(keep), narrowed.bin_cfg_,
-                    narrowed.device_id_};
+            return {narrowed.bins().select_features(keep), narrowed.raw_rows_of(keep),
+                    narrowed.bin_cfg_, narrowed.device_id_};
         }
         std::vector<bonsai::row_id_t> ids =
             parse_index_selection<bonsai::row_id_t>(rows, n_rows(), row_axis());
@@ -885,7 +951,7 @@ class Dataset
         Dataset const                     laid = subset(self, rows, nb::none());
         std::vector<bonsai::feature_id_t> every_column(n_features_);
         std::iota(every_column.begin(), every_column.end(), bonsai::feature_id_t{0});
-        return {laid.bins().materialize(), laid.gathered_matrix(every_column), bin_cfg_,
+        return {laid.bins().materialize(), laid.raw_rows_of(every_column), bin_cfg_,
                 laid.device_id_};
     }
 
@@ -930,7 +996,16 @@ class Dataset
 
     bool has_host_matrix() const
     {
-        return x_.has_value();
+        return x_ != nullptr;
+    }
+
+    void stage_raw_rows() const
+    {
+        bonsai::cli::FeatureBuffer &features = loaded_->train.features;
+        if (x_ && !is_view() && features.borrowed.empty())
+        {
+            features = x_->borrowed();
+        }
     }
 
     bonsai::BinMapperConfig const &bin_config() const
@@ -977,7 +1052,7 @@ class Dataset
                             "Pass X as a host array, or build the Dataset from one.",
                             method));
         }
-        return *x_;
+        return x_->array();
     }
 
   private:
@@ -1000,14 +1075,14 @@ class Dataset
         return out;
     }
 
-    std::optional<array_2d>
-    gathered_matrix(std::span<bonsai::feature_id_t const> columns) const
+    std::shared_ptr<RawRows const>
+    raw_rows_of(std::span<bonsai::feature_id_t const> columns) const
     {
         if (!x_)
         {
-            return std::nullopt;
+            return nullptr;
         }
-        return gather_matrix(*x_, row_view().materialize(), columns);
+        return std::make_shared<RawRows const>(*x_, row_view().materialize(), columns);
     }
 
     static void check_reference(Dataset const                 &reference,
@@ -1045,7 +1120,7 @@ class Dataset
         }
     }
 
-    std::optional<array_2d>                             x_;
+    std::shared_ptr<RawRows const>                      x_;
     size_t                                              n_features_ = 0;
     std::shared_ptr<bonsai::cli::LoadedTrainValidation> loaded_ =
         std::make_shared<bonsai::cli::LoadedTrainValidation>();
@@ -1593,6 +1668,10 @@ resolve_eval_dataset(Dataset const &dataset, bonsai::Config const &cfg, bool war
     }
     if (!dataset.is_view())
     {
+        if (warm_start || !dataset.bins().bins_are_u8())
+        {
+            dataset.stage_raw_rows();
+        }
         check_eval_labels(dataset.train_data().plane_labels(), cfg);
         return std::cref(dataset.train_data());
     }
@@ -2473,7 +2552,13 @@ NB_MODULE(_bonsai, m)
             "device-resident parent predicts, explains and scores on the device, "
             "in place. Columns rewrite it: the kept columns are gathered into a "
             "plane the result owns, renumbered from zero, which packs them into "
-            "full device tiles; rows apply first, so it gathers only survivors.\n"
+            "full device tiles; rows apply first, so it gathers only survivors. "
+            "The raw rows of a parent built from a host array are not copied "
+            "with them: the result keeps its selection of that array and "
+            "gathers the floats the first time something reads raw rows, which "
+            "is ``predict`` under a model of other cut points, or an "
+            "``eval_set`` scored under a warm start or above 255 bins. A fit "
+            "never does. Leave the array unchanged until then.\n"
             "\n"
             "The result is a Dataset that ``train`` fits on the selected rows, "
             "that ``eval_set`` scores over exactly those rows, and that "

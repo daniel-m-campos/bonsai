@@ -440,6 +440,12 @@ On equal child row counts the fresh histogram slot goes to the LEFT child. The l
 
 - enforced by: [`partition: an equal-count split gives the fresh slot to the left`](../tests/unit/test_partition.cpp)
 
+### subset-raw-rows-gather-on-first-read
+
+
+
+- enforced by: [`test_a_column_subset_gathers_its_raw_rows_on_the_first_read`](../python/tests/test_dataset_views.py)
+
 ### team-packs-one-package-first
 
 A team fills one CPU per core, cores in id order, one package before the next: SMT siblings of a core never both host a worker, and a team no wider than a package shares its cache and memory node. Read from the process mask and /sys on Linux; the ordering is pinned from values here.
