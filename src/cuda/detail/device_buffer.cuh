@@ -80,24 +80,49 @@ inline bool use_async_alloc()
     return enabled;
 }
 
-inline size_t pool_reserved_free_bytes()
+inline bool default_pool(cudaMemPool_t &pool)
 {
-    if (!use_async_alloc())
-    {
-        return 0;
-    }
-    int           dev = 0;
+    int dev = 0;
+    return use_async_alloc() && cudaGetDevice(&dev) == cudaSuccess &&
+           cudaDeviceGetDefaultMemPool(&pool, dev) == cudaSuccess;
+}
+
+struct PoolBytes
+{
+    size_t reserved = 0;
+    size_t used     = 0;
+};
+
+inline PoolBytes pool_bytes()
+{
     cudaMemPool_t pool{};
-    if (cudaGetDevice(&dev) != cudaSuccess ||
-        cudaDeviceGetDefaultMemPool(&pool, dev) != cudaSuccess)
+    if (!default_pool(pool))
     {
-        return 0;
+        return {};
     }
     cuuint64_t reserved = 0;
     cuuint64_t used     = 0;
     cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &reserved);
     cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemCurrent, &used);
-    return reserved > used ? static_cast<size_t>(reserved - used) : 0;
+    return {.reserved = static_cast<size_t>(reserved),
+            .used     = static_cast<size_t>(used)};
+}
+
+inline size_t pool_reserved_free_bytes()
+{
+    PoolBytes const held = pool_bytes();
+    return held.reserved > held.used ? held.reserved - held.used : 0;
+}
+
+inline cudaError_t trim_pool_to(size_t keep_reserved)
+{
+    cudaMemPool_t pool{};
+    if (!default_pool(pool))
+    {
+        return cudaSuccess;
+    }
+    cudaError_t const synced = cudaDeviceSynchronize();
+    return synced == cudaSuccess ? cudaMemPoolTrimTo(pool, keep_reserved) : synced;
 }
 
 inline void *alloc_device(size_t bytes)

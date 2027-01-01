@@ -306,3 +306,92 @@ TEST_CASE("CudaMapperFit: an upload declines what the fill would refuse",
                                 255) == nullptr);
     REQUIRE(bonsai::cuda_upload(m.view(), size_t{1} << 20) == nullptr);
 }
+
+namespace
+{
+
+constexpr size_t k_wide_rows     = size_t{1} << 20;
+constexpr size_t k_wide_features = 64;
+
+Matrix wide_matrix()
+{
+    Matrix m;
+    m.n_rows     = k_wide_rows;
+    m.n_features = k_wide_features;
+    m.raw.resize(k_wide_rows * k_wide_features);
+    std::mt19937                          rng(11);
+    std::uniform_real_distribution<float> u(0.0F, 1.0F);
+    for (float &v : m.raw)
+    {
+        v = u(rng);
+    }
+    for (size_t f = 0; f < k_wide_features; ++f)
+    {
+        m.names.push_back("c" + std::to_string(f));
+    }
+    return m;
+}
+
+} // namespace
+
+// INVARIANT: device-empty-cache-returns-idle-bytes
+// The copy of a host matrix that the device cut fit and bin pass read is a
+// transient, four bytes a value against the plane's one. Released, it stays
+// in the pool, where the next copy finds it at no cost, until the cache is
+// emptied: then it returns to the driver. The pool keeps whole blocks of its
+// own size, hence a bound of a quarter of the copy and not zero.
+TEST_CASE("CudaMemory: a released upload stays pooled until the cache is emptied",
+          "[cuda][edge]")
+{
+    if (!bonsai::cuda_available())
+    {
+        SKIP("no CUDA device");
+    }
+    Matrix const m         = wide_matrix();
+    size_t const raw_bytes = m.raw.size() * sizeof(float);
+    bonsai::cuda_empty_cache(0);
+    auto const before = bonsai::cuda_memory(0);
+    {
+        auto const resident = bonsai::cuda_upload(m.view(), 255);
+        REQUIRE(resident != nullptr);
+        auto const during = bonsai::cuda_memory(0);
+        if (during.reserved == 0)
+        {
+            SKIP("this device has no memory pools");
+        }
+        REQUIRE(during.allocated >= before.allocated + raw_bytes);
+        REQUIRE(during.reserved >= before.reserved + raw_bytes);
+    }
+    auto const released = bonsai::cuda_memory(0);
+    REQUIRE(released.allocated == before.allocated);
+    REQUIRE(released.reserved >= before.reserved + raw_bytes);
+    bonsai::cuda_empty_cache(0);
+    REQUIRE(bonsai::cuda_memory(0).reserved <= before.reserved + (raw_bytes / 4));
+}
+
+TEST_CASE("CudaMemory: an emptied cache keeps what is in use", "[cuda][edge]")
+{
+    if (!bonsai::cuda_available())
+    {
+        SKIP("no CUDA device");
+    }
+    Matrix const m           = wide_matrix();
+    size_t const plane_bytes = m.raw.size();
+    auto const   mappers     = bonsai::BinMappers::fit(m.view(), m.names, {});
+    auto const   before      = bonsai::cuda_memory(0);
+    auto const   kept        = bonsai::cuda_ingest(m.view(), mappers);
+    REQUIRE(kept != nullptr);
+    {
+        auto const dropped = bonsai::cuda_ingest(m.view(), mappers);
+        REQUIRE(dropped != nullptr);
+    }
+    bonsai::cuda_empty_cache(0);
+    auto const emptied = bonsai::cuda_memory(0);
+    if (emptied.reserved == 0)
+    {
+        SKIP("this device has no memory pools");
+    }
+    REQUIRE(emptied.allocated >= before.allocated + plane_bytes);
+    REQUIRE(emptied.allocated < before.allocated + (2 * plane_bytes));
+    REQUIRE(emptied.reserved < emptied.allocated + plane_bytes);
+}

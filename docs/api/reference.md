@@ -56,4 +56,6 @@ Use this page to look up the signature, arguments, and return value of any publi
 
 ::: bonsai.cuda_available
 
+::: bonsai.cuda
+
 ::: bonsai.__version__

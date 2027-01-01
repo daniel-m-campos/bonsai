@@ -26,15 +26,16 @@ chapter 0, one boosting round traced by hand on eight rows).
 
 This file is the public surface only; the implementation lives in
 ``estimators`` (the sklearn layer), ``interop`` (the cross-library parameter
-mapping), ``_coerce`` (input coercion), ``encoding`` (the categorical
-encoder), and ``bench`` (the benchmark harness).
+mapping), ``cuda`` (the device memory a process holds), ``_coerce`` (input
+coercion), ``encoding`` (the categorical encoder), and ``bench`` (the
+benchmark harness).
 """
 
 from __future__ import annotations
 
 import importlib.metadata
 
-from bonsai import interop
+from bonsai import cuda, interop
 from bonsai._bonsai import (
     Dataset,
     Model,
@@ -76,6 +77,7 @@ __all__ = [
     "OrderedTargetEncoder",
     "Params",
     "__version__",
+    "cuda",
     "cuda_available",
     "default_config_toml",
     "interop",
