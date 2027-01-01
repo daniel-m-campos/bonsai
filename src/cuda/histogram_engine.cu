@@ -534,6 +534,26 @@ void cuda_download(float const *src, size_t n, float *dst)
           "device download");
 }
 
+DeviceMemory cuda_memory(uint32_t device_id)
+{
+    cuda_select_device(device_id);
+    if (!cuda_available())
+    {
+        return {};
+    }
+    PoolBytes const held = pool_bytes();
+    return {.allocated = held.used, .reserved = held.reserved};
+}
+
+void cuda_empty_cache(uint32_t device_id)
+{
+    cuda_select_device(device_id);
+    if (cuda_available())
+    {
+        check(trim_pool_to(0), "empty cache");
+    }
+}
+
 std::shared_ptr<DeviceMatrix const> cuda_upload(features_view X, size_t max_bin)
 {
     size_t const cells = X.extent(0) * X.extent(1);

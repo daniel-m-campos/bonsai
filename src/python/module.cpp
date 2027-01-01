@@ -726,7 +726,8 @@ class Dataset
             std::optional<std::map<size_t, array_1d>> const &bin_edges,
             std::optional<std::string> const &device, std::optional<uint32_t> device_id,
             uint32_t n_threads, Dataset const *reference,
-            std::optional<std::vector<std::string>> const &feature_names)
+            std::optional<std::vector<std::string>> const &feature_names,
+            bool                                           release_memory)
     {
         std::optional<uint32_t> const ref_device =
             reference != nullptr ? reference->device_id_ : std::nullopt;
@@ -763,6 +764,10 @@ class Dataset
                                        ? std::optional{reference->loaded_->mappers}
                                        : std::nullopt,
                                    std::move(names), edges_from_python(bin_edges));
+        if (release_memory && on_device)
+        {
+            bonsai::cuda_empty_cache(dev_id);
+        }
         if (loaded_->train.dataset.ingest_plane())
         {
             device_id_ = dev_id;
@@ -2342,7 +2347,7 @@ NB_MODULE(_bonsai, m)
                      std::optional<std::map<size_t, array_1d>> const &,
                      std::optional<std::string> const &, std::optional<uint32_t>,
                      uint32_t, Dataset const *,
-                     std::optional<std::vector<std::string>> const &>(),
+                     std::optional<std::vector<std::string>> const &, bool>(),
             nb::arg("X"), nb::arg("y"), nb::arg("weight") = nb::none(),
             nb::arg("max_bin") = nb::none(), nb::arg("n_samples") = nb::none(),
             nb::arg("seed") = nb::none(), nb::arg("min_data_in_bin") = nb::none(),
@@ -2350,7 +2355,7 @@ NB_MODULE(_bonsai, m)
             nb::arg("device_id")        = nb::none(),
             nb::arg("n_threads")        = k_parallel_defaults.n_threads,
             nb::arg("reference").none() = nb::none(),
-            nb::arg("feature_names")    = nb::none(),
+            nb::arg("feature_names") = nb::none(), nb::arg("release_memory") = false,
             "A pre-binned dataset: bins X once at construction.\n"
             "\n"
             "Reused across ``train(params, dataset)`` calls (hyperparameter "
@@ -2411,7 +2416,13 @@ NB_MODULE(_bonsai, m)
             "Unset, the columns get ``f0``..``fN``. Names must number the "
             "columns exactly and be unique, and cannot be given with "
             "``reference=``, which already names them. From pandas, "
-            "``Dataset(df.values, y, feature_names=df.columns)``.")
+            "``Dataset(df.values, y, feature_names=df.columns)``.\n"
+            "release_memory : bool, default False\n"
+            "    A device build leaves its freed copy of a host ``X``, four "
+            "bytes a value against the one the Dataset keeps, pooled for the "
+            "next build. True returns it to the driver when the build ends, "
+            "with every other pooled byte nothing is using: the process then "
+            "holds what is in use, and the next build and fit reserve again.")
         .def("__reduce__",
              [](Dataset const &) -> nb::object
              {
@@ -2704,6 +2715,19 @@ NB_MODULE(_bonsai, m)
     m.def("cuda_available", &bonsai::cuda_available,
           "True when the binary carries the CUDA backend and a usable device "
           "is present (cuda_* growers can train).");
+    m.def(
+        "_cuda_memory",
+        [](uint32_t device_id)
+        {
+            bonsai::DeviceMemory const held = bonsai::cuda_memory(device_id);
+            return std::pair{held.allocated, held.reserved};
+        },
+        nb::arg("device_id") = 0,
+        "(allocated, reserved) bytes of this process's pool on a device.");
+    m.def(
+        "_cuda_empty_cache", [](uint32_t device_id)
+        { bonsai::cuda_empty_cache(device_id); }, nb::arg("device_id") = 0,
+        "Return every pooled block no live buffer uses to the driver (tests).");
     m.def(
         "_n_threads", [] { return bonsai::parallel::n_threads(); },
         "Worker count in effect for the process, as the last train or "

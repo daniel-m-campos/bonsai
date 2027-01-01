@@ -62,6 +62,12 @@ cuda_fit_mappers returns the cuts BinMappers::fit returns, compared as uint32 bi
 
 - enforced by: [`CudaMapperFit: device cuts equal the host cuts`](../tests/unit/test_cuda_mapper_fit.cpp)
 
+### device-empty-cache-returns-idle-bytes
+
+The copy of a host matrix that the device cut fit and bin pass read is a transient, four bytes a value against the plane's one. Released, it stays in the pool, where the next copy finds it at no cost, until the cache is emptied: then it returns to the driver. The pool keeps whole blocks of its own size, hence a bound of a quarter of the copy and not zero.
+
+- enforced by: [`CudaMemory: a released upload stays pooled until the cache is emptied`](../tests/unit/test_cuda_mapper_fit.cpp)
+
 ### device-finder-screen-is-exact
 
 The device finders screen every cut with fp32 interval bounds and score only the survivors in fp64; the screen may only discard a cut whose gain upper bound is below a gain already certified, so the exact best cut always survives and the chosen split, its bin and its direction are the same bytes the exhaustive fp64 sweep picks. BONSAI_CUDA_FINDER_EXHAUSTIVE disables the screen, and this test requires the two to route every row identically on data built to make the bounds tight: duplicate and near-duplicate columns, plateaus, a constant column, missing values, gradients at 1e-6 and 1e6, unit hessians on the min_child_hess boundary, lambda_l1, and monotone constraints with a positive min_gain_to_split.
@@ -109,6 +115,12 @@ The device gradient and hessian kernels must stay numerically identical to src/o
 A tree the device cannot hold is refused, never quietly moved to the host. All three device planes gate on the same histogram budget and throw ConfigError naming the limit; the host plane trains the same dataset without complaint, so the refusal is a device-capacity fact rather than a rejected dataset. Falling back instead would turn a configuration error into a silent performance cliff.
 
 - enforced by: [`A max_bin past the shared-memory ceiling is refused`](../tests/unit/test_cuda_grower.cpp)
+
+### device-release-leaves-nothing-idle
+
+
+
+- enforced by: [`test_a_releasing_build_returns_an_earlier_pooled_copy`](../python/tests/test_device_memory.py)
 
 ### device-root-cache-holds-the-identity
 

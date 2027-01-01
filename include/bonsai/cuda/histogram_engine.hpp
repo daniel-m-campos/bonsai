@@ -49,6 +49,22 @@ struct DeviceMatrix
     size_t       n_feats = 0;
 };
 
+// A device as this process's CUDA memory pool counts it, in bytes: `reserved`
+// is taken from the driver, `allocated` is the part in live buffers, and the
+// rest is freed blocks the pool keeps for the next buffer. Zero without the
+// backend, a device, or memory pools. Selects the device on the calling
+// thread, as cuda_select_device does.
+struct DeviceMemory
+{
+    size_t allocated = 0;
+    size_t reserved  = 0;
+};
+DeviceMemory cuda_memory(uint32_t device_id);
+
+// Returns the blocks no live buffer uses to the driver; Datasets and models
+// are untouched (invariants: device-empty-cache-returns-idle-bytes).
+void cuda_empty_cache(uint32_t device_id);
+
 // Copies n floats device to host: the labels and weights of a device-resident
 // caller, which bonsai keeps on the host like every other Dataset's.
 void cuda_download(float const *src, size_t n, float *dst);

@@ -122,6 +122,17 @@ void cuda_download(float const * /*src*/, size_t /*n*/, float * /*dst*/)
     throw_unavailable();
 }
 
+DeviceMemory cuda_memory(uint32_t device_id)
+{
+    cuda_select_device(device_id);
+    return {};
+}
+
+void cuda_empty_cache(uint32_t device_id)
+{
+    cuda_select_device(device_id);
+}
+
 std::shared_ptr<DeviceMatrix const> cuda_upload(features_view /*X*/, size_t /*max_bin*/)
 {
     return nullptr;
