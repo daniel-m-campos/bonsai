@@ -274,3 +274,19 @@ TEST_CASE("BinMappers: row-major fit honors bin_edges the same way",
     CHECK(std::ranges::equal(mappers[0].cuts(), expected));
     CHECK(mappers[1].n_bins() > 2); // fitted as usual
 }
+
+TEST_CASE("BinMappers: row-major fit reads no sample when every column has edges",
+          "[bin_mappers][edges]")
+{
+    // A matrix with no storage behind it: the fit returns only if it never
+    // reads a cell.
+    features_view const X{static_cast<float const *>(nullptr), 8, 2};
+    BinMapperConfig     cfg;
+
+    auto const mappers =
+        BinMappers::fit(X, {"a", "b"}, cfg, {{0, {0.45F}}, {1, {2.5F}}});
+    std::vector<float> const tail = {std::numeric_limits<float>::max(),
+                                     std::numeric_limits<float>::infinity()};
+    CHECK(std::ranges::equal(mappers[0].cuts(), std::vector{0.45F, tail[0], tail[1]}));
+    CHECK(std::ranges::equal(mappers[1].cuts(), std::vector{2.5F, tail[0], tail[1]}));
+}

@@ -7,6 +7,7 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 ### Fixed
 
 - **A CUDA Dataset built with `bin_edges=` for every column no longer finds the cut points it was given.** The device cut fit ran over every column and its result was dropped for a column that came with edges, so giving the edges saved nothing. It now runs only over a chunk of columns that has a column without edges. On a Jetson Orin Nano a 960,000-row build with edges for every column went from 0.152 s to 0.069 s at 48 columns and from 0.346 s to 0.201 s at 192, which is what a `reference=` build takes. The bins are the ones it built before.
+- **A Dataset built from a host matrix with `bin_edges=` for every column no longer reads a row sample it has no use for.** The host cut fit gathered its row sample for each block of columns before it looked at which of them came with edges. It now skips a block whose columns all have edges. A host Dataset takes this path, and so does a CUDA Dataset whose matrix is too large to stage whole on the card. On an L40S, a process that built three CUDA Datasets of 4.16M x 2,160 with edges for every column spent 0.94 s to 2.10 s in the cut fit over six runs before, and 0.28 s and 0.33 s over two runs after. The bins are the ones it built before.
 
 ## [2.15.1] - 2027-01-01
 

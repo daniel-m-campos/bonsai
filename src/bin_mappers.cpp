@@ -148,6 +148,13 @@ ColumnBlock gather_columns(features_view X, std::span<uint32_t const> rows,
     return block;
 }
 
+bool every_column_given(std::span<std::optional<BinMapper> const> slots, size_t first,
+                        size_t count)
+{
+    return std::ranges::all_of(slots.subspan(first, count),
+                               [](auto const &s) { return s.has_value(); });
+}
+
 } // namespace
 
 std::vector<std::optional<BinMapper>> mappers_from_edges(BinEdges const &bin_edges,
@@ -225,6 +232,10 @@ BinMappers BinMappers::fit(features_view X, std::vector<std::string> feature_nam
                              {
                                  size_t const first = b * width;
                                  size_t const count = std::min(width, f - first);
+                                 if (every_column_given(slots, first, count))
+                                 {
+                                     return;
+                                 }
                                  auto block = gather_columns(X, rows, first, count);
                                  for (size_t j = 0; j < count; ++j)
                                  {
