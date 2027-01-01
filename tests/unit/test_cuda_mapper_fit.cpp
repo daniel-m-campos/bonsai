@@ -260,6 +260,37 @@ TEST_CASE("CudaMapperFit: device cuts equal the host cuts", "[cuda][fit][invaria
     {
         require_device_fit_matches(adversarial_matrix(256, 1100), cfg);
     }
+    SECTION("bin_edges for every column leave nothing to cut on the device")
+    {
+        auto const       m = adversarial_matrix(k_rows);
+        bonsai::BinEdges edges;
+        for (size_t f = 0; f < m.n_features; ++f)
+        {
+            edges.emplace_back(
+                f, std::vector<float>{-1.0f, 0.0f, 1.0f + static_cast<float>(f)});
+        }
+        require_device_fit_matches(m, cfg, edges);
+    }
+    SECTION("bin_edges for a whole column chunk leave the next chunk to the device")
+    {
+        auto const       m = adversarial_matrix(256, 1100);
+        bonsai::BinEdges edges;
+        for (size_t f = 0; f < 1024; ++f)
+        {
+            edges.emplace_back(f, std::vector<float>{-0.5f, 0.25f});
+        }
+        require_device_fit_matches(m, cfg, edges);
+    }
+    SECTION("bin_edges for a later chunk leave the first chunk to the device")
+    {
+        auto const       m = adversarial_matrix(256, 1100);
+        bonsai::BinEdges edges;
+        for (size_t f = 1024; f < m.n_features; ++f)
+        {
+            edges.emplace_back(f, std::vector<float>{-0.5f, 0.25f});
+        }
+        require_device_fit_matches(m, cfg, edges);
+    }
 }
 
 TEST_CASE("CudaMapperFit: an upload declines what the fill would refuse",

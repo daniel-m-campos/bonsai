@@ -4,6 +4,10 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Fixed
+
+- **A CUDA Dataset built with `bin_edges=` for every column no longer finds the cut points it was given.** The device cut fit ran over every column and its result was dropped for a column that came with edges, so giving the edges saved nothing. It now runs only over a chunk of columns that has a column without edges. On a Jetson Orin Nano a 960,000-row build with edges for every column went from 0.152 s to 0.069 s at 48 columns and from 0.346 s to 0.201 s at 192, which is what a `reference=` build takes. The bins are the ones it built before.
+
 ## [2.15.1] - 2027-01-01
 
 A patch release for CUDA fits over a row view (`Dataset.subset(rows=...)`, or a view built from it). Such a fit is now the fit over a copy of its rows, and three faults on views that repeat rows or name more rows than their plane are fixed (decision 191). A view's device fit can therefore differ from the one 2.15.0 gave. Host fits, and device fits over every row of a Dataset, keep their models: the six model hashes hold, so every timing and quality axis of the standings keeps the measurement 2.14.0's refresh took (decision 192). Against 2.15.0's source, no device fit over every row reads longer by the rules fixed for the runs on a Jetson Orin Nano and an L40S; the largest excess the L40S run leaves room for is 0.78%, on the leafwise grower. The first Dataset build of a process read about 10% longer in one L40S run; runs made to test the build, on the Jetson and on an L40S again, did not reproduce it (decision 192).

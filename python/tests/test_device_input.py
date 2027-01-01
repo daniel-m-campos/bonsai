@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import os
+import subprocess
+import sys
 import tempfile
 
 import bonsai
@@ -346,3 +349,44 @@ def test_device_input_refuses_a_disagreeing_device_id(to_device):
             _DevicePointer(to_device(X), X.shape),
             y,
         )
+
+
+_CUT_FIT_WORKER = """
+import sys
+import numpy as np
+import bonsai
+rng = np.random.default_rng(3)
+X = rng.standard_normal((20000, 6)).astype(np.float32)
+y = X[:, 0].copy()
+cuts = np.array([-0.5, 0.0, 0.5], np.float32)
+given = {"every": range(6), "one": range(1), "none": range(0)}[sys.argv[1]]
+bonsai.Dataset(X, y, device="cuda", bin_edges={f: cuts for f in given})
+print("DONE")
+"""
+
+
+def _cut_fit_lines(given: str) -> str:
+    """stderr of one child that builds a device Dataset with edges for `given` columns.
+
+    The ingest profile flag is read once per process, so the child is where the
+    device cut fit's line can be counted.
+    """
+    env = {**os.environ, "BONSAI_INGEST_PROFILE": "1", "PYTHONPATH": os.pathsep.join(sys.path)}
+    proc = subprocess.run(
+        [sys.executable, "-c", _CUT_FIT_WORKER, given],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert "DONE" in proc.stdout, proc.stderr[-2000:]
+    return proc.stderr
+
+
+@requires_cuda
+@pytest.mark.parametrize(("given", "fits"), [("none", 1), ("one", 1), ("every", 0)])
+def test_a_device_build_cuts_only_the_columns_without_given_edges(given, fits):
+    """Edges given for every column leave the device nothing to cut, so the cut
+    fit does not run; with a column left open it runs once."""
+    lines = _cut_fit_lines(given)
+    assert lines.count("mapper fit on the device") == fits, lines
