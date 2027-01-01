@@ -4,6 +4,10 @@ All notable changes to bonsai. Format loosely follows [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [2.15.1] - 2026-12-31
+
+A patch release for CUDA fits over a row view (`Dataset.subset(rows=...)`, or a view built from it). Such a fit is now the fit over a copy of its rows, and three faults on views that repeat rows or name more rows than their plane are fixed (decision 191). A view's device fit can therefore differ from the one 2.15.0 gave. Host fits, and device fits over every row of a Dataset, keep their models: the six model hashes hold, so every timing and quality axis of the standings keeps the measurement 2.14.0's refresh took (decision 192). Against 2.15.0's source, no device fit over every row reads longer by the rules fixed for the runs on a Jetson Orin Nano and an L40S; the largest excess the L40S run leaves room for is 0.78%, on the leafwise grower. The first Dataset build of a process read about 10% longer on the L40S, which no source change explains (decision 192).
+
 ### Fixed
 
 - **A CUDA fit over a row view is the fit over a copy of its rows, byte for byte, outside the `mvs` sampler and `goss` over a repeated row.** The device sums gradients as fixed-point integers at a scale it sets each tree from the largest gradient and the number of rows (decision 124). It read both off the whole plane, so a view was summed at a coarser scale than the same rows binned again with `reference=`, and the rows a view leaves out, which keep the gradient of their first round, helped set it. The two fits then agreed to the last place of each gain and no further, which decided the winner wherever two columns cut the same rows: a production fit of 880 trees differed from its copy in 76 of 105,326 lines of its dump and in 3 of 181,000 predictions. The scale now follows the view's rows. A fit over every row of a Dataset is unchanged, and the device model hashes hold. A fit over a view under an earlier release can differ from this one where two candidate splits tie ([decision 191](docs/decisions.md#191-a-cuda-fit-over-a-row-view-is-the-fit-over-a-copy-of-its-rows-adopted)).
