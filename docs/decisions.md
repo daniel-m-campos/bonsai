@@ -3769,6 +3769,15 @@ Not separated: 12 pairs where the rule needs 13, and a mean excess of +0.27% wit
 
 **The Dataset build read longer in those processes, and why is not known.** Each process also timed its one Dataset build. Over the 30 pairs of both cells the build read longer on 740cd820 in 23, by 10.6% at the mean with a standard error of 2.8%, 0.46 to 0.51 s at the median and +0.5% at the min, whichever build ran first. No rule covered this quantity; it was looked at after the rows were in. It is one reading per process, taken while the process starts the device. The release changes no line of the build by reading, and the first reading of each process in the other runs, build and fit together, is longer in 19 of 40 pairs on this pod and in 10 of 20 and 8 of 24 on the Jetson. So it is neither established as a cost nor explained.
 
-**Not covered.** No host grower was timed: the release edits no host source but a docstring. No x86 CPU fit, sampler or scattered view was timed for this entry; decision 191 timed a scattered view on the Jetson before its review's changes. The Dataset build was not timed in a run designed for it. The ten axes are still the ones 2.14.0 measured. Decision 190's schedule counts minor releases, so this patch does not move it: the next minor may carry, and the one after that refreshes in full.
+**The build alone, on the Jetson.** Three builds, a63031fc, 740cd820 and a63031fc compiled again at another path, one process per reading, arms rotated each round, 1,000,000 x 64 float32. The rule, fixed first: the cost is the release's only if its cold build is longer than both a63031fc builds in at least 17 of 20 rounds, or its shortest warm build is more than 1% above theirs. Milliseconds, 20 processes a build:
+
+| step | a63031fc min / median | a63031fc again | 740cd820 |
+|---|--:|--:|--:|
+| first build of a process | 278.9 / 289.4 | 279.2 / 286.2 | 280.2 / 289.3 |
+| the two builds after it | 173.5 / 186.2 | 174.4 / 187.0 | 172.8 / 188.0 |
+
+740cd820's first build was the longest of the three in 7 of 20 rounds, about the third that chance gives, and its mean pair delta against a63031fc is -0.08% with a standard error of 0.50%. Ten more processes a build with `CUDA_MODULE_LOADING=EAGER` also miss the rule: longest in 1 of 10, its shortest warm build 1.6% above one a63031fc build and 0.6% above the other, which differ by 1.0% themselves. So the source change does not lengthen the build on this board. The Jetson does not show the two groups of readings the L40S gave, near 0.44 and 0.51 s, so it does not explain them, and the L40S reading stays open for a discrete card.
+
+**Not covered.** No host grower was timed: the release edits no host source but a docstring. No x86 CPU fit, sampler or scattered view was timed for this entry; decision 191 timed a scattered view on the Jetson before its review's changes. The Dataset build was not timed on a discrete card in a run designed for it. The ten axes are still the ones 2.14.0 measured. Decision 190's schedule counts minor releases, so this patch does not move it: the next minor may carry, and the one after that refreshes in full.
 
 **Reopener.** A same-host reading that puts a 2.15.1 device fit over every row, or a Dataset build, above 2.15.0's.
