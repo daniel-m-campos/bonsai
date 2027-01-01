@@ -9,7 +9,7 @@
     "refreshed_for": "2.14.0",
     "as_of_decision": 188,
     "companion": "parity-2026-12.jsonl",
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -18,8 +18,8 @@
     "ab": "ab-gpu-2.14.0.jsonl",
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -37,7 +37,7 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -45,8 +45,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -64,7 +64,7 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -72,8 +72,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -91,7 +91,7 @@
     "plane": "cpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 188,
-    "hash_set": "2661ab036a191649",
+    "hash_set": "102cf6b0a7e7636e",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -100,8 +100,8 @@
     "ab": "ab-cpu-2.14.0.jsonl",
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a host fit trains on the same label bytes with the loops it ran before; the host model hashes are equal at 617b4220 and a63031fc on all three growers, and 21 models across seven objectives are byte-equal; on a Jetson Orin Nano's Arm cores three host cells read 0.3 to 0.4% longer over four interleaved pairs, two of them read 0.1% longer over three profiled pairs, and no x86 host timed the pair",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset where the Python binding held a second host copy (decision 190), and change the CUDA plane's handling of row views (decision 191), which touches no host source beyond a docstring; the host model hashes are equal at 617b4220 and 740cd820 on all three growers, and 21 models across seven objectives are byte-equal; 2.15.0's reading of the label change stands: three host cells 0.3 to 0.4% longer on a Jetson Orin Nano's Arm cores, no x86 host timed",
       "evidence": {
         "kind": "model-hash",
         "grower": "depthwise",
@@ -118,7 +118,7 @@
     "plane": "cpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "2661ab036a191649",
+    "hash_set": "102cf6b0a7e7636e",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -126,8 +126,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a host fit trains on the same label bytes with the loops it ran before; the host model hashes are equal at 617b4220 and a63031fc on all three growers, and 21 models across seven objectives are byte-equal; on a Jetson Orin Nano's Arm cores three host cells read 0.3 to 0.4% longer over four interleaved pairs, two of them read 0.1% longer over three profiled pairs, and no x86 host timed the pair",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset where the Python binding held a second host copy (decision 190), and change the CUDA plane's handling of row views (decision 191), which touches no host source beyond a docstring; the host model hashes are equal at 617b4220 and 740cd820 on all three growers, and 21 models across seven objectives are byte-equal; 2.15.0's reading of the label change stands: three host cells 0.3 to 0.4% longer on a Jetson Orin Nano's Arm cores, no x86 host timed",
       "evidence": {
         "kind": "model-hash",
         "grower": "depthwise",
@@ -144,7 +144,7 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 104,
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -152,8 +152,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -171,7 +171,7 @@
     "refreshed_for": "2.14.0",
     "as_of_decision": 92,
     "sha_partial": true,
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -179,8 +179,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a host fit trains on the same label bytes with the loops it ran before; the host model hashes are equal at 617b4220 and a63031fc on all three growers, and 21 models across seven objectives are byte-equal; on a Jetson Orin Nano's Arm cores three host cells read 0.3 to 0.4% longer over four interleaved pairs, two of them read 0.1% longer over three profiled pairs, and no x86 host timed the pair",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset where the Python binding held a second host copy (decision 190), and change the CUDA plane's handling of row views (decision 191), which touches no host source beyond a docstring; the host model hashes are equal at 617b4220 and 740cd820 on all three growers, and 21 models across seven objectives are byte-equal; 2.15.0's reading of the label change stands: three host cells 0.3 to 0.4% longer on a Jetson Orin Nano's Arm cores, no x86 host timed",
       "evidence": {
         "kind": "model-hash",
         "grower": "depthwise",
@@ -197,7 +197,7 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 129,
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -205,8 +205,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -224,7 +224,7 @@
     "plane": "gpu",
     "as_of_decision": 130,
     "refreshed_for": "2.14.0",
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -232,8 +232,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",
@@ -245,10 +245,10 @@
   },
   "code": {
     "file": "code-metrics-2026-12.jsonl",
-    "sha": "a63031fc9a688445275fe90f244fbe5099377407",
+    "sha": "740cd820623e4e2b46da041c33d7fe95d2da2416",
     "host": null,
     "date": null,
-    "refreshed_for": "2.15.0",
+    "refreshed_for": "2.15.1",
     "as_of_decision": 92,
     "sha_partial": true
   },
@@ -260,7 +260,7 @@
     "plane": "gpu",
     "refreshed_for": "2.14.0",
     "as_of_decision": 108,
-    "hash_set": "5a762152c4391b31",
+    "hash_set": "9cb1e659eff95f70",
     "refs": {
       "xgboost": "3.3.0",
       "lightgbm": "4.7.0",
@@ -268,8 +268,8 @@
     },
     "carried_forward": {
       "measured_at": "617b4220edbb2422a940ef35c97bfcaceff4e965",
-      "stamped_at": "a63031fc",
-      "reason": "the two source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, and make a fit read its labels, a validation set's included, from the binned Dataset where the Python binding held a second host copy; a device fit uploads the same label bytes and launches the kernels it launched before; the device model hashes are equal at 617b4220 and at a63031fc on all three device growers, three runs each, and three device cells read within 0.3% either way over four interleaved pairs on a Jetson Orin Nano",
+      "stamped_at": "740cd820",
+      "reason": "the source changes since 2.14.0 add Dataset.with_labels, which no standings cell calls, make a fit read its labels from the binned Dataset (decision 190), and make a fit over a row view read its own rows for the fixed-point scale, the score update and the root (decision 191); no standings cell fits a row view, and a fit over every row launches the kernels it launched before; the device model hashes are equal at 617b4220 and 740cd820 on all three device growers; 2.15.0's source against 740cd820, interleaved: on a Jetson Orin Nano four of five cells read within 0.04% at the min over four pairs, and the fifth, with a validation set, read +0.96% there and then +0.13% at the min and -0.40% at the median over 12 pairs, longer in 5; on an L40S over eight pairs four cells read within 0.5% either way at the min and cuda_leafwise +0.71%, and its fit alone over 15 pairs +0.04% at the min and +0.11% at the median, not separated by a rule fixed beforehand and bounded to +0.78%; the Dataset build in those processes read 10.6% longer at the mean (SE 2.8) and 0.5% at the min, unexplained, with no changed line in the build",
       "evidence": {
         "kind": "model-hash",
         "grower": "cuda_depthwise",

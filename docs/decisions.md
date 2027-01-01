@@ -3718,3 +3718,57 @@ The fixed build read longer in 2, 1, 0 and 3 of the four pairs. A view's kernel 
 **Not covered.** No x86 host or discrete card ran this; the evidence is one Jetson and its integrated device. The device arithmetic is integer sums and IEEE doubles, so the models are expected to carry, and the kernel a fit over every row runs is unchanged, but the release gate's L40S has not run the four pins. The cases outside Measured rest on reading: no cell covered DART, Poisson, Huber, a multi-target fit or 16-bit bins. A fit over a view under 2.15.0 or earlier can differ from the same fit now where two candidates are that close, and a fit over a view with a repeated row will differ. A host fit over a view on more than one thread is still its copy's only to rounding.
 
 **Reopener.** A host user who needs a view's fit to be its copy's at many threads: time `fills_by_column` against the view's rows on an x86 host, on a sparse view, where the column fill is the route the cutoff exists to avoid. A weighted MAE, Huber or quantile fit over a view that differs from its copy: `resident.top_weight_exp` is the plane's and would be read over the view's rows.
+
+## 192. 2.15.1 carries ten axes of the standings on byte identity, with the device fit's seconds read against 2.15.0's (adopted)
+
+**Decision.** The 2.15.1 standings keep the measurement 2.14.0's refresh took at 617b4220 on ten axes, each under a carried-forward stamp at 740cd820 with model-hash evidence. The code axis is measured at 740cd820. The release holds the CUDA row-view fixes of decision 191. Decision 175 has a patch release ship on the model hashes and a same-host A/B, and measure an axis again only when its change reaches a cell of that axis.
+
+**Why.** No standings cell fits a row view. A fit over every row runs through the edited functions, and by reading it launches the kernels it launched before: the scale comes from `gh_absmax_kernel`, whose machine code decision 191 found unchanged, and the identity root is listed and cached as it was. The level growers reserve their partition buffers once at the root, where they reserved them at each level. The host sources are untouched apart from a docstring in the Python module.
+
+**Measured: identity.** The three host growers print `f798c1010c459ccc`, `10b7b8e8a1b324f8` and `835518e76e3f2cb0` (depthwise, leafwise, levelwise) at 740cd820 on an M2, as at 617b4220 and a63031fc, and 21 host models over seven objectives are byte-equal to a63031fc's. `cuda_depthwise`, `cuda_levelwise` and `cuda_leafwise` print `e1a5391a7beea349`, `56c3d85ec0e37094` and `d4d1539061bd3d36` at a63031fc and at 740cd820 on a Jetson Orin Nano, one run each per build.
+
+**Measured: seconds.** a63031fc (2.15.0's source) against 740cd820, one build per sha, one process at a time, arms interleaved with the order flipped each pair, the Dataset build and the fit timed together, the shorter of two fits per process. Predictions are equal in every pair. Jetson Orin Nano, 1,000,000 x 64 float32, 100 rounds, depth 6, 4 threads, min over four pairs:
+
+| cell | a63031fc | 740cd820 | delta | longer |
+|---|--:|--:|--:|--:|
+| `cuda_levelwise` | 2.132 | 2.132 | +0.01% | 3 of 4 |
+| `cuda_depthwise` | 1.853 | 1.853 | -0.02% | 2 of 4 |
+| `cuda_leafwise` | 1.517 | 1.516 | -0.04% | 3 of 4 |
+| `cuda_levelwise`, 200,000-row validation Dataset | 2.181 | 2.201 | +0.96% | 4 of 4 |
+| `cuda_depthwise`, a view of the first 80% of the rows | 1.684 | 1.684 | -0.01% | 2 of 4 |
+
+The validation cell read longer in all four pairs, so it was read again over 12 pairs beside the same fit without a validation Dataset, with the rule fixed first: a regression is at least 10 of 12 pairs longer and a mean excess over the other cell of more than two standard errors.
+
+| cell, 12 pairs | a63031fc min / median | 740cd820 min / median | delta at the min | at the median | longer |
+|---|--:|--:|--:|--:|--:|
+| `cuda_levelwise`, validation Dataset | 2.196 / 2.215 | 2.198 / 2.207 | +0.13% | -0.40% | 5 of 12 |
+| `cuda_levelwise` | 2.137 / 2.146 | 2.123 / 2.143 | -0.64% | -0.12% | 4 of 12 |
+
+Neither condition holds: the mean excess is +0.12% with a standard error of 0.27%. The +0.96% did not repeat. This does not prove a zero change: the validation cell's mean pair delta is -0.11% with a standard error of 0.18%, which leaves room for about +0.25%.
+
+NVIDIA L40S (driver 595.112.13, host EPYC 9354), 4,000,000 x 64 float32, 300 rounds, depth 6, 8 threads, eight pairs, predictions equal in all 40. Both builds print the three device hashes there too:
+
+| cell | a63031fc min / median | 740cd820 min / median | delta at the min | at the median | longer |
+|---|--:|--:|--:|--:|--:|
+| `cuda_levelwise` | 1.550 / 1.571 | 1.543 / 1.569 | -0.47% | -0.13% | 5 of 8 |
+| `cuda_depthwise` | 1.582 / 1.601 | 1.582 / 1.601 | +0.00% | -0.00% | 5 of 8 |
+| `cuda_leafwise` | 1.229 / 1.244 | 1.238 / 1.280 | +0.71% | +2.91% | 6 of 8 |
+| `cuda_levelwise`, validation Dataset | 1.609 / 1.619 | 1.610 / 1.617 | +0.11% | -0.12% | 4 of 8 |
+| `cuda_depthwise`, a view of the first 80% of the rows | 1.725 / 1.745 | 1.733 / 1.754 | +0.47% | +0.50% | 4 of 8 |
+
+Single pairs swing by about 8% on that pod, and the standard error of a cell's mean pair delta is 1.6 to 2.3%.
+
+`cuda_leafwise` was then read again on the same pod with the Dataset built once per process and the shortest of six fits taken alone, beside `cuda_depthwise` as the control. The rule, fixed before the rows were read: a regression is at least 85% of the pairs longer and a mean excess over the control of more than two standard errors. One pair of 16 is dropped because a compile overlapped it, decided before the timings were read; a timing job of another branch ran between some pairs, never beside one.
+
+| fit alone, 15 pairs | a63031fc min / median | 740cd820 min / median | delta at the min | at the median | longer |
+|---|--:|--:|--:|--:|--:|
+| `cuda_leafwise` | 1.0121 / 1.0128 | 1.0126 / 1.0138 | +0.04% | +0.11% | 12 of 15 |
+| `cuda_depthwise` | 1.3799 / 1.3859 | 1.3851 / 1.3859 | +0.38% | +0.00% | 10 of 15 |
+
+Not separated: 12 pairs where the rule needs 13, and a mean excess of +0.27% with a standard error of 0.26%, which bounds it to +0.78%. The typical leafwise pair reads about +0.1%, a millisecond on a one-second fit of 300 trees, so a cost of that size is not ruled out.
+
+**The Dataset build read longer in those processes, and why is not known.** Each process also timed its one Dataset build. Over the 30 pairs of both cells the build read longer on 740cd820 in 23, by 10.6% at the mean with a standard error of 2.8%, 0.46 to 0.51 s at the median and +0.5% at the min, whichever build ran first. No rule covered this quantity; it was looked at after the rows were in. It is one reading per process, taken while the process starts the device. The release changes no line of the build by reading, and the first reading of each process in the other runs, build and fit together, is longer in 19 of 40 pairs on this pod and in 10 of 20 and 8 of 24 on the Jetson. So it is neither established as a cost nor explained.
+
+**Not covered.** No host grower was timed: the release edits no host source but a docstring. No x86 CPU fit, sampler or scattered view was timed for this entry; decision 191 timed a scattered view on the Jetson before its review's changes. The Dataset build was not timed in a run designed for it. The ten axes are still the ones 2.14.0 measured. Decision 190's schedule counts minor releases, so this patch does not move it: the next minor may carry, and the one after that refreshes in full.
+
+**Reopener.** A same-host reading that puts a 2.15.1 device fit over every row, or a Dataset build, above 2.15.0's.
