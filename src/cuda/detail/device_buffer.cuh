@@ -1,6 +1,5 @@
 #pragma once
 
-#include "bonsai/row_view.hpp"
 #include "bonsai/types.hpp"
 #include "cut_order.hpp"
 #include "kernel_args.cuh"
@@ -13,7 +12,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -236,80 +234,6 @@ class PartTiles
     uint32_t                         issued_        = 0;
     uint32_t                         epoch_         = 0;
     bool                             counter_ready_ = false;
-};
-
-struct RowMap
-{
-    DeviceBuffer<row_id_t> ids;
-    DeviceBuffer<row_id_t> once;
-    size_t                 n        = 0;
-    size_t                 n_once   = 0;
-    bool                   identity = true;
-
-    RowMap() = default;
-
-    RowMap(std::span<row_id_t const> rows, size_t plane_rows)
-    {
-        stage(rows, plane_rows);
-    }
-
-    void stage(RowView const &view)
-    {
-        stage_listed(view);
-    }
-
-    void stage_each_once(RowView const &view)
-    {
-        std::vector<row_id_t> rows = stage_listed(view);
-        if (std::ranges::adjacent_find(rows, std::greater_equal{}) == rows.end())
-        {
-            return;
-        }
-        std::ranges::sort(rows);
-        auto const again = std::ranges::unique(rows);
-        rows.erase(again.begin(), again.end());
-        n_once = rows.size();
-        if (n_once != n)
-        {
-            once.upload(rows.data(), rows.size());
-        }
-    }
-
-    void stage(std::span<row_id_t const> rows, size_t plane_rows)
-    {
-        identity = rows.empty();
-        n        = identity ? plane_rows : rows.size();
-        n_once   = n;
-        if (!identity)
-        {
-            ids.upload(rows.data(), rows.size());
-        }
-    }
-
-    row_id_t const *data() const
-    {
-        return identity ? nullptr : ids.data();
-    }
-
-    row_id_t const *each_once() const
-    {
-        return n_once == n ? data() : once.data();
-    }
-
-  private:
-    std::vector<row_id_t> stage_listed(RowView const &view)
-    {
-        n        = view.size();
-        n_once   = n;
-        identity = view.is_identity();
-        if (identity)
-        {
-            return {};
-        }
-        std::vector<row_id_t> rows = view.materialize();
-        ids.upload(rows.data(), rows.size());
-        return rows;
-    }
 };
 
 template <typename T> class PinnedBuffer

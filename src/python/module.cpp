@@ -1497,9 +1497,9 @@ class Model
             {
                 auto const plan =
                     plan_cache_->predict(booster_->device_plan_input(k), k, mappers_);
-                return plan && bonsai::cuda_predict(*plan, *ready->plane, ready->n_rows,
-                                                    ready->n_features, {},
-                                                    num_iteration, column);
+                return plan &&
+                       bonsai::cuda_predict(*plan, *ready->plane, ready->n_rows,
+                                            ready->n_features, num_iteration, column);
             });
     }
 
@@ -1518,7 +1518,7 @@ class Model
                     plan_cache_->shap(booster_->device_plan_input(k), k, mappers_);
                 return plan &&
                        bonsai::cuda_pred_contribs(*plan, *ready->plane, ready->n_rows,
-                                                  ready->n_features, {}, column);
+                                                  ready->n_features, column);
             });
     }
 

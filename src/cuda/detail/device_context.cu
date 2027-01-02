@@ -253,8 +253,7 @@ CudaIngestPlane::select_columns(std::span<feature_id_t const> keep,
             return nullptr;
         }
     }
-    RowMap const map{rows, n_rows};
-    size_t const out_rows = map.n;
+    size_t const out_rows = rows.empty() ? n_rows : rows.size();
     if (out_rows == 0)
     {
         return nullptr;
@@ -285,6 +284,11 @@ CudaIngestPlane::select_columns(std::span<feature_id_t const> keep,
 
     DeviceBuffer<uint32_t> d_keep;
     d_keep.upload(keep.data(), keep.size());
+    DeviceBuffer<row_id_t> d_rows;
+    if (!rows.empty())
+    {
+        d_rows.upload(rows.data(), rows.size());
+    }
 
     auto const n_dst = static_cast<uint32_t>(out_rows);
     auto const f_dst = static_cast<uint32_t>(keep.size());
@@ -292,8 +296,9 @@ CudaIngestPlane::select_columns(std::span<feature_id_t const> keep,
     auto const launch = [&](auto const *src, auto *dst)
     {
         gather_cols_kernel<<<grid, dim3(k_linear_threads)>>>(
-            src, dst, d_keep.data(), map.data(), static_cast<uint32_t>(n_rows),
-            static_cast<uint32_t>(n_feats), n_dst, f_dst);
+            src, dst, d_keep.data(), rows.empty() ? nullptr : d_rows.data(),
+            static_cast<uint32_t>(n_rows), static_cast<uint32_t>(n_feats), n_dst,
+            f_dst);
     };
     out->reserve_bins(out_rows * keep.size());
     with_bins(*out, launch);

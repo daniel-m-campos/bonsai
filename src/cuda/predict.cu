@@ -34,19 +34,17 @@ namespace
 {
 
 template <typename BinT>
-__global__ void predict_walk_kernel(BinT const *bins, uint32_t const *last_bin,
-                                    uint32_t n_rows, uint32_t n_feats,
-                                    uint32_t const *roots, uint32_t n_trees,
-                                    NodeTableRef nodes, float lr, float init,
-                                    uint32_t n, uint32_t const *rows, float *out)
+__global__ void
+predict_walk_kernel(BinT const *bins, uint32_t const *last_bin, uint32_t n_rows,
+                    uint32_t n_feats, uint32_t const *roots, uint32_t n_trees,
+                    NodeTableRef nodes, float lr, float init, uint32_t n, float *out)
 {
     uint32_t const k = (blockIdx.x * blockDim.x) + threadIdx.x;
     if (k >= n)
     {
         return;
     }
-    uint32_t const r   = mapped_row(rows, k);
-    float          acc = 0.0F;
+    float acc = 0.0F;
     for (uint32_t t = 0; t < n_trees; ++t)
     {
         uint32_t const base = roots[t];
@@ -55,7 +53,7 @@ __global__ void predict_walk_kernel(BinT const *bins, uint32_t const *last_bin,
         {
             uint32_t const f    = nodes.feature[idx];
             uint32_t const last = last_bin[f];
-            uint32_t const b    = bins[tiled_cell(f, r, n_rows, n_feats)];
+            uint32_t const b    = bins[tiled_cell(f, k, n_rows, n_feats)];
             bool const     l    = (b == last) ? (nodes.default_left[idx] != 0)
                                               : (b <= nodes.split_bin[idx]);
             idx                 = base + (l ? nodes.left[idx] : nodes.right[idx]);
@@ -188,11 +186,10 @@ cuda_predict_plan(std::span<DenseTree const> trees, BinMappers const &mappers,
 }
 
 bool cuda_predict(CudaPredictPlan const &plan, IngestPlane const &plane, size_t n_rows,
-                  size_t n_features, row_index_view rows, size_t n_trees,
-                  std::span<float> out)
+                  size_t n_features, size_t n_trees, std::span<float> out)
 {
     auto const *cp = matching_plane(plane, n_rows, n_features, plan.n_feats);
-    if (cp == nullptr || out.size() != (rows.empty() ? n_rows : rows.size()))
+    if (cp == nullptr || out.size() != n_rows)
     {
         return false;
     }
@@ -203,16 +200,14 @@ bool cuda_predict(CudaPredictPlan const &plan, IngestPlane const &plane, size_t 
     try
     {
         WalkProfile         prof;
-        RowMap const        map{rows, n_rows};
-        auto const          n = static_cast<uint32_t>(map.n);
         DeviceBuffer<float> scores;
-        scores.reserve(map.n);
-        dim3 const grid   = covering_grid(map.n);
+        scores.reserve(n_rows);
+        dim3 const grid   = covering_grid(n_rows);
         auto const launch = [&](auto const *bins)
         {
             predict_walk_kernel<<<grid, dim3(k_linear_threads)>>>(
                 bins, plan.last_bin.data(), stride, f, plan.roots.data(), k, plan.ref(),
-                plan.learning_rate, plan.init_score, n, map.data(), scores.data());
+                plan.learning_rate, plan.init_score, stride, scores.data());
         };
         cp->with_bins(launch);
         check(cudaGetLastError(), "predict walk launch");
@@ -223,7 +218,7 @@ bool cuda_predict(CudaPredictPlan const &plan, IngestPlane const &plane, size_t 
         prof.fetched();
         prof.report("predict", {.pack_s   = plan.pack_s,
                                 .upload_s = plan.upload_s,
-                                .rows     = map.n,
+                                .rows     = n_rows,
                                 .plane    = n_rows,
                                 .unit     = "trees",
                                 .count    = static_cast<size_t>(k)});
