@@ -1362,18 +1362,20 @@ def _mirrored_columns(n=60000, f=16, seed=5):
     return X, y, w
 
 
+# INVARIANT: device-subset-fits-as-a-second-bin
+# Rows selected from a device plane, repeated or not and in any order, fit as
+# the Dataset that binning those rows again gives, byte for byte: bins, labels
+# and weights all follow the selection, and the fixed-point scale of a tree
+# follows the rows it is fitting and never the rows left out.
 @requires_cuda
 @pytest.mark.parametrize("grower", ["cuda_depthwise", "cuda_levelwise", "cuda_leafwise"])
 @pytest.mark.parametrize("order", ["ascending", "shuffled", "repeated", "repeated_ascending"])
 def test_a_device_view_fits_as_a_second_bin_of_its_rows(grower, order):
-    """Labels, columns and rows selected by views of one device plane give the
+    """Labels, columns and rows selected from one device plane give the
     model that binning those rows and columns again gives, byte for byte.
 
-    The device sums gradients in fixed point at a scale it reads off the rows
-    it is fitting. The rows left out carry labels a million times larger, so
-    a scale read off the plane rounds every gradient of the view. A view that
-    names a row more than once also moves that row's training score once a
-    tree, as its copies in the second bin each move once.
+    The rows left out carry labels a million times larger, so a fixed-point
+    scale that read them would round every gradient of the rows kept.
     """
     X, y, w = _mirrored_columns()
     rng = np.random.default_rng(11)

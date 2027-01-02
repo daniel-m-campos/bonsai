@@ -87,7 +87,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
         size_t const n   = train.plane_n_rows();
         size_t const n_k = n_outputs();
         begin_fit(train);
-        this->open_round_on(this->scores(), resident_.active);
+        this->open_round_on(train, this->scores(), resident_.active);
 
         if (try_resident_round(train))
         {

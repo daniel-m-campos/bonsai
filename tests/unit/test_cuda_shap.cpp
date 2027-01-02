@@ -332,7 +332,7 @@ TEST_CASE("cuda_pred_contribs declines a plane of the wrong shape", "[cuda][shap
     REQUIRE(!cuda_pred_contribs(*plan, *plane, n, ds.n_features() + 1, {}, dev));
 }
 
-TEST_CASE("cuda_pred_contribs walks a row view of the plane", "[cuda][shap][view]")
+TEST_CASE("cuda_pred_contribs walks a row list over the plane", "[cuda][shap][rows]")
 {
     test::skip_without_cuda("device TreeSHAP needs a usable CUDA device");
     size_t const n_feats = 5;
@@ -359,13 +359,12 @@ TEST_CASE("cuda_pred_contribs walks a row view of the plane", "[cuda][shap][view
 
     size_t const n          = scored.plane_n_rows();
     size_t const cols       = n_feats + 1;
-    auto const   check_view = [&](std::vector<row_id_t> const &ids)
+    auto const   check_rows = [&](std::vector<row_id_t> const &ids)
     {
-        RowView const       view = RowView::encode(ids, n);
         std::vector<double> host(ids.size() * cols, 0.0);
         std::vector<double> dev(ids.size() * cols, 0.0);
         REQUIRE(cuda_pred_contribs(*plan, *plane2, n, n_feats, ids, dev));
-        booster.pred_contribs_binned(scored.with_rows(view), host, n_feats);
+        booster.pred_contribs_binned(test::select_rows(scored, ids), host, n_feats);
         for (size_t i = 0; i < host.size(); ++i)
         {
             REQUIRE(dev[i] == Catch::Approx(host[i]).margin(1e-5));
@@ -376,12 +375,12 @@ TEST_CASE("cuda_pred_contribs walks a row view of the plane", "[cuda][shap][view
     {
         std::vector<row_id_t> ids(600);
         std::iota(ids.begin(), ids.end(), row_id_t{700});
-        check_view(ids);
+        check_rows(ids);
     }
 
     SECTION("a scattered gather with a repeated row")
     {
-        check_view({2047, 3, 3, 1024, 0, 511, 3});
+        check_rows({2047, 3, 3, 1024, 0, 511, 3});
     }
 
     SECTION("an output of the wrong length declines")

@@ -397,18 +397,19 @@ std::vector<uint8_t> fit_bytes(Config const &cfg, RegData const &data, size_t it
     return fit_bytes_on<G, BoosterT>(data.built.ds, cfg, data, iters, host_forced);
 }
 
-// A booster fit through `view` rather than over the whole plane, predicted on
-// every row so the caller can score whichever subset it cares about.
+// A booster fit over `rows` of the data, predicted on every row so the caller
+// can score whichever subset it cares about.
 template <typename BoosterT>
-std::vector<float> fit_view(Config const &cfg, RegData const &data, RowView rows,
-                            size_t iters, bool host_forced)
+std::vector<float> fit_selected(Config const &cfg, RegData const &data,
+                                std::vector<row_id_t> const &rows, size_t iters,
+                                bool host_forced)
 {
-    test::ScopedEnv const host   = test::host_objective(host_forced);
-    Dataset const         viewed = data.built.ds.with_rows(std::move(rows));
+    test::ScopedEnv const host     = test::host_objective(host_forced);
+    Dataset const         selected = test::select_rows(data.built.ds, rows);
     BoosterT              booster{cfg};
     for (size_t i = 0; i < iters; ++i)
     {
-        booster.update_one_iter(viewed);
+        booster.update_one_iter(selected);
     }
     std::vector<float> pred(data.n_rows);
     booster.predict(data.view(), floats_out{pred});
@@ -865,21 +866,20 @@ TEMPLATE_TEST_CASE("ResidentRenewal: a weighted fit renews leaves as the host do
         REQUIRE(one_round_gap<MaeBooster<TestType>>(cfg, zeroed) == 0.0F);
         REQUIRE(one_round_gap<QuantileBooster<TestType>>(cfg, zeroed) == 0.0F);
     }
-    SECTION("a scattered view")
+    SECTION("scattered rows")
     {
         std::vector<row_id_t> ids;
         for (row_id_t r = 0; r < 8192; r += 3)
         {
             ids.push_back(r);
         }
-        RowView const rows     = RowView::encode(ids, data.n_rows);
-        auto const    view_gap = [&]<typename BoosterT>()
+        auto const selected_gap = [&]<typename BoosterT>()
         {
-            return max_abs_diff(fit_view<BoosterT>(cfg, data, rows, 1, true),
-                                fit_view<BoosterT>(cfg, data, rows, 1, false));
+            return max_abs_diff(fit_selected<BoosterT>(cfg, data, ids, 1, true),
+                                fit_selected<BoosterT>(cfg, data, ids, 1, false));
         };
-        REQUIRE(view_gap.template operator()<MaeBooster<TestType>>() == 0.0F);
-        REQUIRE(view_gap.template operator()<QuantileBooster<TestType>>() == 0.0F);
+        REQUIRE(selected_gap.template operator()<MaeBooster<TestType>>() == 0.0F);
+        REQUIRE(selected_gap.template operator()<QuantileBooster<TestType>>() == 0.0F);
     }
 }
 
@@ -1105,15 +1105,11 @@ TEST_CASE("Resident labels follow the Dataset, not the shared ingest plane",
     CHECK(r2_of(pred, y_b) > 0.8);
 }
 
-// A view fits a subset of the plane. The resident epilogue used to be the
-// reason a view was refused residency outright, which cost it the host
-// values/leaf_ids allocation and the unsampled routing on every tree; the
-// epilogue now walks the view's rows instead of the plane's. These cases are
-// the parity that buys: same rows, same target, resident against host.
+// A fit over selected rows: same rows, same target, resident against host.
 namespace
 {
 
-// r2 over just the rows a view covers: a model fit on a subset is only owed
+// r2 over just the rows a fit was given: a model fit on a subset is only owed
 // accuracy there, and averaging in rows it never saw would hide the signal.
 double r2_over(std::vector<float> const &pred, std::vector<float> const &y,
                std::span<row_id_t const> rows)
@@ -1138,32 +1134,30 @@ double r2_over(std::vector<float> const &pred, std::vector<float> const &y,
 
 } // namespace
 
-TEST_CASE("Resident MSE matches host-objective GPU on a contiguous view",
-          "[cuda][resident][view]")
+TEST_CASE("Resident MSE matches host-objective GPU on contiguous rows",
+          "[cuda][resident][rows]")
 {
-    test::skip_without_cuda("resident views need a usable CUDA device");
+    test::skip_without_cuda("a resident fit needs a usable CUDA device");
     auto const            data = make_regression(8192, 6, 29);
     auto const            cfg  = reg_cfg();
     std::vector<row_id_t> ids(4096);
     std::iota(ids.begin(), ids.end(), row_id_t{1024});
-    RowView const rows = RowView::encode(ids, data.n_rows);
-    REQUIRE(rows.is_identity() == false);
 
     auto const host =
-        fit_view<MseBooster<CudaDepthwiseGrower>>(cfg, data, rows, 40, true);
+        fit_selected<MseBooster<CudaDepthwiseGrower>>(cfg, data, ids, 40, true);
     auto const res =
-        fit_view<MseBooster<CudaDepthwiseGrower>>(cfg, data, rows, 40, false);
-    INFO("view r2 host=" << r2_over(host, data.y, ids)
-                         << " resident=" << r2_over(res, data.y, ids));
+        fit_selected<MseBooster<CudaDepthwiseGrower>>(cfg, data, ids, 40, false);
+    INFO("r2 host=" << r2_over(host, data.y, ids)
+                    << " resident=" << r2_over(res, data.y, ids));
     REQUIRE(r2_over(res, data.y, ids) > 0.9);
     REQUIRE(r2_over(res, data.y, ids) ==
             Catch::Approx(r2_over(host, data.y, ids)).margin(1e-4));
 }
 
-TEST_CASE("Resident MSE matches host-objective GPU on a scattered view",
-          "[cuda][resident][view]")
+TEST_CASE("Resident MSE matches host-objective GPU on scattered rows",
+          "[cuda][resident][rows]")
 {
-    test::skip_without_cuda("resident views need a usable CUDA device");
+    test::skip_without_cuda("a resident fit needs a usable CUDA device");
     auto const            data = make_regression(8192, 6, 31);
     auto const            cfg  = reg_cfg();
     std::vector<row_id_t> ids;
@@ -1171,131 +1165,16 @@ TEST_CASE("Resident MSE matches host-objective GPU on a scattered view",
     {
         ids.push_back(r);
     }
-    RowView const rows = RowView::encode(ids, data.n_rows);
 
     auto const host =
-        fit_view<MseBooster<CudaDepthwiseGrower>>(cfg, data, rows, 40, true);
+        fit_selected<MseBooster<CudaDepthwiseGrower>>(cfg, data, ids, 40, true);
     auto const res =
-        fit_view<MseBooster<CudaDepthwiseGrower>>(cfg, data, rows, 40, false);
-    INFO("view r2 host=" << r2_over(host, data.y, ids)
-                         << " resident=" << r2_over(res, data.y, ids));
+        fit_selected<MseBooster<CudaDepthwiseGrower>>(cfg, data, ids, 40, false);
+    INFO("r2 host=" << r2_over(host, data.y, ids)
+                    << " resident=" << r2_over(res, data.y, ids));
     REQUIRE(r2_over(res, data.y, ids) > 0.9);
     REQUIRE(r2_over(res, data.y, ids) ==
             Catch::Approx(r2_over(host, data.y, ids)).margin(1e-4));
-}
-
-TEST_CASE("A resident view leaves the scores of rows outside it alone",
-          "[cuda][resident][view]")
-{
-    test::skip_without_cuda("resident views need a usable CUDA device");
-    auto const            data = make_regression(8192, 6, 37);
-    auto const            cfg  = reg_cfg();
-    std::vector<row_id_t> ids(4096);
-    std::iota(ids.begin(), ids.end(), row_id_t{0});
-    RowView const rows = RowView::encode(ids, data.n_rows);
-
-    // The epilogue is the only writer of resident scores. If it walked the
-    // plane rather than the view it would fold this tree into rows the fit
-    // never saw, and the two halves would drift together instead of apart.
-    auto const res =
-        fit_view<MseBooster<CudaDepthwiseGrower>>(cfg, data, rows, 40, false);
-    std::vector<row_id_t> outside(4096);
-    std::iota(outside.begin(), outside.end(), row_id_t{4096});
-    INFO("inside r2=" << r2_over(res, data.y, ids)
-                      << " outside r2=" << r2_over(res, data.y, outside));
-    REQUIRE(r2_over(res, data.y, ids) > 0.9);
-}
-
-namespace
-{
-
-// The saved fits over `viewed` and over its rows gathered into a plane of
-// their own, which a view promises are one model.
-template <typename G>
-void require_fits_as_its_copy(Dataset const &viewed, RegData const &data,
-                              bool host_forced)
-{
-    CAPTURE(host_forced);
-    Config const  cfg    = std::same_as<G, CudaLeafwiseGrower> ? leaf_cfg() : reg_cfg();
-    Dataset const copied = viewed.materialize();
-    REQUIRE(copied.plane_n_rows() == viewed.view_n_rows());
-    REQUIRE(fit_bytes_on<G>(viewed, cfg, data, 40, host_forced) ==
-            fit_bytes_on<G>(copied, cfg, data, 40, host_forced));
-}
-
-} // namespace
-
-// INVARIANT: device-view-fits-as-its-copy
-// A device tree's fixed-point scale follows the rows the Dataset selects, not
-// the plane's. A fit on a view is therefore the fit on those rows gathered
-// into a plane of their own, byte for byte, under the resident objective and
-// under the host's. The rows left out here carry labels a million times
-// larger: a largest gradient read off the plane spends about twenty bits on
-// them, and the two fits part. The row count's share of the scale, two bits
-// here, is not held by this test.
-TEMPLATE_TEST_CASE("CudaGrowers: a view fits as a copy of its rows",
-                   "[cuda][resident][view][invariant]", CudaDepthwiseGrower,
-                   CudaObliviousGrower, CudaLeafwiseGrower)
-{
-    test::skip_without_cuda("a view fit needs a usable CUDA device");
-    constexpr row_id_t k_first_left_out = 24576;
-    auto const         data   = make_regression(32768, 8, 173, /*binary=*/false,
-                                                /*weighted=*/true, /*mirrored_pairs=*/3);
-    std::vector<float> labels = data.y;
-    for (size_t r = k_first_left_out; r < labels.size(); ++r)
-    {
-        labels[r] *= 1e6F;
-    }
-    std::vector<row_id_t> ids;
-    for (row_id_t r = 0; r < k_first_left_out; r += 3)
-    {
-        ids.push_back(r);
-    }
-    Dataset const viewed =
-        data.built.ds.with_labels(labels).with_rows(RowView::encode(ids, data.n_rows));
-    require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
-}
-
-// INVARIANT: device-view-scores-a-repeated-row-once
-// A view may name a row more than once, as a bootstrap does. Each copy counts
-// in the histograms, and the row's resident score moves once a tree: the
-// device adds a finished tree over the rows the view names, each one time,
-// where adding over the list lets two threads write one score and the fit
-// stops repeating itself.
-TEMPLATE_TEST_CASE("CudaGrowers: a view naming a row twice fits as a copy of its rows",
-                   "[cuda][resident][view][invariant]", CudaDepthwiseGrower,
-                   CudaObliviousGrower, CudaLeafwiseGrower)
-{
-    test::skip_without_cuda("a view fit needs a usable CUDA device");
-    auto const   data = make_regression(32768, 8, 179, /*binary=*/false,
-                                        /*weighted=*/true, /*mirrored_pairs=*/3);
-    std::mt19937 rng(7);
-    std::uniform_int_distribution<row_id_t> row(0, 16383);
-    std::vector<row_id_t>                   ids(12000);
-    std::ranges::generate(ids, [&] { return row(rng); });
-    Dataset const viewed = data.built.ds.with_rows(RowView::encode(ids, data.n_rows));
-    require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
-}
-
-// INVARIANT: device-view-longer-than-its-plane
-// A view may name more rows than its plane holds, as an oversampled class or
-// a bootstrap larger than its source does. The level growers' partition
-// writes one entry a row of the root, so its buffers follow the root's rows:
-// sized by the plane, the first level of such a view wrote past them.
-TEMPLATE_TEST_CASE(
-    "CudaGrowers: a view longer than its plane fits as a copy of its rows",
-    "[cuda][resident][view][invariant]", CudaDepthwiseGrower, CudaObliviousGrower,
-    CudaLeafwiseGrower)
-{
-    test::skip_without_cuda("a view fit needs a usable CUDA device");
-    auto const   data = make_regression(8192, 8, 181, /*binary=*/false,
-                                        /*weighted=*/true, /*mirrored_pairs=*/3);
-    std::mt19937 rng(11);
-    std::uniform_int_distribution<row_id_t> row(0, 8191);
-    std::vector<row_id_t>                   ids(3 * data.n_rows);
-    std::ranges::generate(ids, [&] { return row(rng); });
-    Dataset const viewed = data.built.ds.with_rows(RowView::encode(ids, data.n_rows));
-    require_fits_as_its_copy<TestType>(viewed, data, GENERATE(false, true));
 }
 
 // INVARIANT: device-root-cache-holds-the-identity
@@ -1347,24 +1226,19 @@ TEMPLATE_TEST_CASE("CudaGrowers: a root list of plane length is staged on every 
 // the start. A tree that ends at the root therefore stamps nothing on the
 // host, which matters in resident mode: the per-row outputs are empty there,
 // and a stamp over the staged rows writes past them.
-TEMPLATE_TEST_CASE("Resident: a one-leaf tree on a view matches the host path",
-                   "[cuda][resident][view][edge]", CudaDepthwiseGrower,
+TEMPLATE_TEST_CASE("Resident: a one-leaf tree on a host draw matches the host path",
+                   "[cuda][resident][sampler][edge]", CudaDepthwiseGrower,
                    CudaObliviousGrower, CudaLeafwiseGrower)
 {
-    test::skip_without_cuda("resident views need a usable CUDA device");
+    test::skip_without_cuda("a resident fit needs a usable CUDA device");
     auto const data           = make_regression(4096, 6, 71);
     Config     cfg            = leaf_cfg();
     cfg.tree_config.max_depth = 0;
-    std::vector<row_id_t> ids;
-    for (row_id_t r = 0; r < 4096; r += 2)
-    {
-        ids.push_back(r);
-    }
-    RowView const rows = RowView::encode(ids, data.n_rows);
-    REQUIRE(rows.is_identity() == false);
+    cfg.sampler.subsample     = 0.5F;
+    cfg.sampler.generator     = BernoulliSampler::k_stream_generator;
 
-    auto const host = fit_view<MseBooster<TestType>>(cfg, data, rows, 3, true);
-    auto const res  = fit_view<MseBooster<TestType>>(cfg, data, rows, 3, false);
+    auto const host = fit_predict<MseBernoulliBooster<TestType>>(cfg, data, 3, true);
+    auto const res  = fit_predict<MseBernoulliBooster<TestType>>(cfg, data, 3, false);
     REQUIRE(max_abs_diff(host, res) < 1e-4F);
 }
 
@@ -1422,7 +1296,7 @@ TEST_CASE("A device column gather fills a tail tile", "[cuda][ingest][view]")
     require_same_bins(dev.select_features(keep), data.built.ds.select_features(keep));
 }
 
-TEST_CASE("A device column gather follows the view's rows", "[cuda][ingest][view]")
+TEST_CASE("A device column gather follows the rows selected", "[cuda][ingest][view]")
 {
     test::skip_without_cuda("the device column gather needs a usable CUDA device");
     auto const data  = make_regression(4096, 10, 53);
@@ -1431,16 +1305,14 @@ TEST_CASE("A device column gather follows the view's rows", "[cuda][ingest][view
     Dataset const dev = Dataset::bin(data.built.batch, data.built.mappers, {}, plane);
 
     // Scattered rows and reordered columns at once: rows renumber from zero
-    // in the order the view names them, columns in the order keep names them.
+    // in the order they are named, columns in the order keep names them.
     std::vector<row_id_t> ids;
     for (row_id_t r = 3; r < 4096; r += 7)
     {
         ids.push_back(r);
     }
-    RowView const                   rows = RowView::encode(ids, data.n_rows);
     std::vector<feature_id_t> const keep = {9, 2};
-    require_same_bins(dev.with_rows(rows).select_features(keep),
-                      data.built.ds.with_rows(rows).select_features(keep));
+    require_same_bins(dev.select(ids, keep), data.built.ds.select(ids, keep));
 }
 
 // INVARIANT: cuda-training-bit-reproducible

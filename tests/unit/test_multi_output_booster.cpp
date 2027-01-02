@@ -6,7 +6,6 @@
 #include "bonsai/dataset.hpp"
 #include "bonsai/io/model.hpp"
 #include "bonsai/registry/make_booster.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/tree.hpp"
 #include "bonsai/types.hpp"
 #include "test_grower_helpers.hpp"
@@ -304,7 +303,7 @@ TEST_CASE("MultiOutputBooster: a K-target validation round runs on the device",
     constexpr size_t      n     = k_rows - first;
     std::vector<row_id_t> ids(n);
     std::iota(ids.begin(), ids.end(), static_cast<row_id_t>(first));
-    Dataset const       valid = wide.with_rows(RowView::encode(ids, k_rows));
+    Dataset const       valid = test::select_rows(wide, ids);
     features_view const Xv{t.X.data() + (first * k_features), n, k_features};
     floats_view const   labels{t.block.data() + (first * k_targets), n * k_targets};
 
@@ -326,6 +325,18 @@ TEST_CASE("MultiOutputBooster: a K-target validation round runs on the device",
         std::vector<float> const narrow(n, 0.0F);
         REQUIRE(!multi->begin_resident_validation(valid, narrow));
     }
+}
+
+TEST_CASE("MultiOutputBooster: a fit moved to a dataset of another length is refused",
+          "[booster][multi_target][fit][edge]")
+{
+    Table const      t       = make_table();
+    BinMappers const mappers = mappers_for(t);
+    Dataset const    wide    = Dataset::bin(t.view(), t.block, mappers, {});
+    auto const       booster =
+        fit(config_for("mse", "depthwise", "all_rows", k_targets), wide);
+    CHECK_THROWS_WITH(booster->update_one_iter(test::select_rows(wide, {0, 1, 2})),
+                      Catch::Matchers::ContainsSubstring("3 rows"));
 }
 
 TEST_CASE("MultiOutputBooster: eval is the objective's loss pooled over the block",

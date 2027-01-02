@@ -34,20 +34,12 @@ using train_leaf_values = std::vector<float>;
 
 // Output-buffer recycling: the booster hands the previous tree's per-row
 // buffers back so the next grow reuses the allocation instead of the per-tree
-// zero-init, 12.8GB of serial memset per 16M x 100 fit. Every element the
-// fit's ROW LIST names is overwritten before any read: host stamping and
-// route_unsampled cover that partition, and the device epilogue walks the
-// same rows.
-//
-// A view names fewer rows than the plane has, and the booster's score update
-// still walks the plane, because a repeated row id must not be advanced twice.
-// So the slots a view omits are read. They are zero, and stay zero: the first
-// grow of a fit resizes from empty and value-initializes all of them, and no
-// writer ever names them afterwards, so `+= lr * 0` leaves the score at its
-// init value. That is the contract; writing an out-of-view slot breaks it. The
-// device pin is the resident view case in test_cuda_resident, the host pin is
-// row-list-follows-the-fit, whose second fit matches a fresh one only because
-// the omitted slots stayed at init. One home for both buffers, stated once.
+// zero-init, 12.8GB of serial memset per 16M x 100 fit. Every element is
+// overwritten before any read: host stamping covers the rows the tree grew
+// on and route_unsampled the rows the draw left out, which together are every
+// row of the Dataset. A writer that skips a row leaves the previous tree's
+// value in its slot, and the booster's score update reads it. The pins are
+// the "for_each_unsampled" cases. One home for both buffers, stated once.
 struct RecycledOutputs
 {
     train_leaf_values      values;

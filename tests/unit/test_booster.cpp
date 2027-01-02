@@ -320,19 +320,19 @@ TEST_CASE("Booster: weighted MAE fits the weighted medians",
         });
 }
 
-TEMPLATE_TEST_CASE("Booster: a row outside the view weighs what a zero-weight row does",
-                   "[booster][fit][weights]", MSEObjective, MAEObjective,
-                   QuantileObjective)
+TEMPLATE_TEST_CASE(
+    "Booster: a row left out of the fit weighs what a zero-weight row does",
+    "[booster][fit][weights]", MSEObjective, MAEObjective, QuantileObjective)
 {
     Config const          cfg     = stepped_cfg();
     detail::ColumnBatch   weighed = stepped_batch<TestType>();
-    std::vector<row_id_t> viewed;
+    std::vector<row_id_t> kept;
     for (size_t r = 0; r < k_stepped_rows; ++r)
     {
         weighed.weights.push_back(r < k_stepped_rows / 2 ? 4.0F : 1.0F);
         if (r % 4 != 3)
         {
-            viewed.push_back(static_cast<row_id_t>(r));
+            kept.push_back(static_cast<row_id_t>(r));
         }
     }
     detail::ColumnBatch masked = weighed;
@@ -340,16 +340,16 @@ TEMPLATE_TEST_CASE("Booster: a row outside the view weighs what a zero-weight ro
     {
         masked.weights[r] = 0.0F;
     }
-    Dataset const view =
-        make_dataset(weighed).with_rows(RowView::encode(viewed, k_stepped_rows));
+    Dataset const selected = test::select_rows(make_dataset(weighed), kept);
 
     for_each_type<HostGrowers>(
         [&]<typename G>()
         {
             INFO(name_of<G>);
-            auto const on_view = fitted_predictions<TestType, G>(cfg, view, weighed);
-            CHECK(on_view.front() != on_view.back());
-            CHECK(fitted_predictions<TestType, G>(cfg, masked) == on_view);
+            auto const on_kept =
+                fitted_predictions<TestType, G>(cfg, selected, weighed);
+            CHECK(on_kept.front() != on_kept.back());
+            CHECK(fitted_predictions<TestType, G>(cfg, masked) == on_kept);
         });
 }
 
@@ -1063,44 +1063,30 @@ TEST_CASE("MulticlassBooster: predict_leaf fills one column per tree",
     }
 }
 
-// INVARIANT: row-list-follows-the-fit
-// The row list a round trains on belongs to the fit it was materialized for,
-// keyed on the fit's minted token and never on its size: a second fit on a
-// same-sized view of different rows grows the tree those rows grow, not the
-// previous view's.
-TEMPLATE_LIST_TEST_CASE("Booster: a same-sized view of other rows refills the row list",
-                        "[booster][view][invariant]", Growers)
+TEMPLATE_LIST_TEST_CASE(
+    "Booster: a fit moved to a dataset of another length is refused",
+    "[booster][fit][edge]", Growers)
 {
     test::skip_without_cuda<TestType>();
-    detail::ColumnBatch const batch{
-        .features      = {{0.5F, 0.5F, 0.5F, 0.5F, 0.0F, 0.1F, 0.9F, 1.0F}},
-        .labels        = {0.0F, 0.0F, 0.0F, 0.0F, -1.0F, -1.0F, 1.0F, 1.0F},
-        .weights       = {},
-        .feature_names = {"a"},
-    };
-    Dataset const               full = make_dataset(batch);
-    std::vector<row_id_t> const flat{0, 1, 2, 3};
-    std::vector<row_id_t> const separable{4, 5, 6, 7};
-    Dataset const               flat_view =
-        full.with_rows(RowView::encode(flat, batch.labels.size()));
-    Dataset const separable_view =
-        full.with_rows(RowView::encode(separable, batch.labels.size()));
-    Config const cfg = tiny_cfg();
+    Dataset const        train = make_dataset(separable_batch());
+    MseBooster<TestType> booster{tiny_cfg()};
+    booster.update_one_iter(train);
+    CHECK_THROWS_WITH(booster.update_one_iter(test::select_rows(train, {0, 1, 2})),
+                      Catch::Matchers::ContainsSubstring("3 rows"));
+    CHECK_NOTHROW(booster.update_one_iter(train));
+    CHECK(booster.n_iters() == 2);
+}
 
-    MseBooster<TestType> continued{cfg};
-    continued.update_one_iter(flat_view);
-    continued.update_one_iter(separable_view);
-    MseBooster<TestType> fresh{cfg};
-    fresh.update_one_iter(separable_view);
-
-    REQUIRE(continued.n_trees() == 2);
-    RawFeatures const  raw = to_raw(batch);
-    std::vector<float> second(raw.n_rows);
-    std::vector<float> first(raw.n_rows);
-    continued.trees()[1].predict(raw.view(), second);
-    fresh.trees()[0].predict(raw.view(), first);
-    CHECK(second == first);
-    CHECK(second[4] != second[7]);
+TEST_CASE("MulticlassBooster: a fit moved to a dataset of another length is refused",
+          "[booster][multiclass][fit][edge]")
+{
+    Dataset const train     = make_dataset(separable_3class_batch());
+    Config        cfg       = tiny_cfg();
+    cfg.objective.n_classes = 3;
+    MulticlassBooster<DepthwiseGrower<>, AllRowsSampler> booster{cfg};
+    booster.update_one_iter(train);
+    CHECK_THROWS_WITH(booster.update_one_iter(test::select_rows(train, {0, 1, 2})),
+                      Catch::Matchers::ContainsSubstring("3 rows"));
 }
 
 TEST_CASE("MulticlassBooster: separable 3-class data reaches perfect accuracy",

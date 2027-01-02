@@ -858,12 +858,9 @@ class Dataset
         std::vector<bonsai::feature_id_t> const keep =
             columns.is_none() ? every_index<bonsai::feature_id_t>(n_features_)
                               : distinct_columns(columns);
-        bonsai::Dataset const source =
-            rows.is_none()
-                ? bins()
-                : bins().with_rows(bonsai::RowView::encode(ids, bins().plane_n_rows()));
-        return {source.select_features(keep), raw_rows_of(ids, keep), bin_cfg_,
-                device_id_};
+        return {rows.is_none() ? bins().select_features(keep)
+                               : bins().select(ids, keep),
+                raw_rows_of(ids, keep), bin_cfg_, device_id_};
     }
 
     Dataset with_labels(nb::handle y, nb::handle weight) const

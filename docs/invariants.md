@@ -132,7 +132,7 @@ An engine keeps the root's row list on the device between trees only when the ro
 
 A device root carries a host row list only until the engine stages it; from begin_root on it is a count and sums, the shape the identity root has from the start. A tree that ends at the root therefore stamps nothing on the host, which matters in resident mode: the per-row outputs are empty there, and a stamp over the staged rows writes past them.
 
-- enforced by: [`Resident: a one-leaf tree on a view matches the host path`](../tests/unit/test_cuda_resident.cpp)
+- enforced by: [`Resident: a one-leaf tree on a host draw matches the host path`](../tests/unit/test_cuda_resident.cpp)
 
 ### device-row-draw-keeps-the-host-rows
 
@@ -146,23 +146,11 @@ Model shrinkage scales the scores the device holds with one kernel whose arithme
 
 - enforced by: [`ModelShrink: a shrunk resident fit matches the host objective's`](../tests/unit/test_cuda_resident.cpp)
 
-### device-view-fits-as-its-copy
+### device-subset-fits-as-a-second-bin
 
-A device tree's fixed-point scale follows the rows the Dataset selects, not the plane's. A fit on a view is therefore the fit on those rows gathered into a plane of their own, byte for byte, under the resident objective and under the host's. The rows left out here carry labels a million times larger: a largest gradient read off the plane spends about twenty bits on them, and the two fits part. The row count's share of the scale, two bits here, is not held by this test.
+Rows selected from a device plane, repeated or not and in any order, fit as the Dataset that binning those rows again gives, byte for byte: bins, labels and weights all follow the selection, and the fixed-point scale of a tree follows the rows it is fitting and never the rows left out.
 
-- enforced by: [`CudaGrowers: a view fits as a copy of its rows`](../tests/unit/test_cuda_resident.cpp)
-
-### device-view-longer-than-its-plane
-
-A view may name more rows than its plane holds, as an oversampled class or a bootstrap larger than its source does. The level growers' partition writes one entry a row of the root, so its buffers follow the root's rows: sized by the plane, the first level of such a view wrote past them.
-
-- enforced by: `../tests/unit/test_cuda_resident.cpp`
-
-### device-view-scores-a-repeated-row-once
-
-A view may name a row more than once, as a bootstrap does. Each copy counts in the histograms, and the row's resident score moves once a tree: the device adds a finished tree over the rows the view names, each one time, where adding over the list lets two threads write one score and the fit stops repeating itself.
-
-- enforced by: [`CudaGrowers: a view naming a row twice fits as a copy of its rows`](../tests/unit/test_cuda_resident.cpp)
+- enforced by: [`test_a_device_view_fits_as_a_second_bin_of_its_rows`](../python/tests/test_dataset_views.py)
 
 ### device-weighted-renewal-selects-as-host
 
@@ -202,7 +190,7 @@ A classification fit over rows sorted by label grows every leaf the same rows gr
 
 ### fit-id-gates-resident-reuse
 
-A row-narrowed view mints a FitId distinct from its parent's, and a copy shares one. Anything caching against a Dataset keys on these tokens, so an equal token means "the same fit" with no allocator caveat: the device resident state is armed for ONE FitId, and a token that compared equal across two different fits would leave the previous fit's labels, scores and rows live under the next one.
+Selected rows mint a FitId distinct from their parent's, and a copy shares one. Anything caching against a Dataset keys on these tokens, so an equal token means "the same fit" with no allocator caveat: the device resident state is armed for ONE FitId, and a token that compared equal across two different fits would leave the previous fit's labels, scores and rows live under the next one.
 
 - enforced by: [`identity tokens: minted, shared by copies, distinct per fit`](../tests/unit/test_dataset.cpp)
 
@@ -226,9 +214,9 @@ A multiclass booster's init scores are one per output or none: the score broadca
 
 ### label-block-rows-by-targets
 
-The label block is n_rows x n_targets row-major: target k of row r sits at r * n_targets + k, and a view gathers whole rows of it, so a rewrite of the view's rows carries every target of every selected row in view order. A vector y is the block at width 1, which is why every single-target reader of labels() is untouched by the width.
+The label block is n_rows x n_targets row-major: target k of row r sits at r * n_targets + k, and select gathers whole rows of it, so selected rows carry every target in the order the rows were named. A vector y is the block at width 1, which is why every single-target reader of labels() is untouched by the width.
 
-- enforced by: [`Dataset: a label block of K targets keeps its width through a view`](../tests/unit/test_dataset.cpp)
+- enforced by: [`Dataset: a label block of K targets keeps its width through select`](../tests/unit/test_dataset.cpp)
 
 ### lane-level-scan-matches-scalar-scan
 
@@ -398,12 +386,6 @@ A depthwise or leafwise fit under a monotone constraint stays ordered by that fe
 
 - enforced by: [`Booster: leaf renewal keeps a monotone constraint`](../tests/unit/test_booster.cpp)
 
-### row-list-follows-the-fit
-
-The row list a round trains on belongs to the fit it was materialized for, keyed on the fit's minted token and never on its size: a second fit on a same-sized view of different rows grows the tree those rows grow, not the previous view's.
-
-- enforced by: [`Booster: a same-sized view of other rows refills the row list`](../tests/unit/test_booster.cpp)
-
 ### scan-by-feature-matches-lane-scan
 
 find scans one feature at a time only on an x86-64 host without AVX2, so no test host reaches that scan through find. find_by_feature runs it on every host, and on free and on constrained nodes it returns the reference scan's split and find's, to the bit.
@@ -475,12 +457,6 @@ A dataset past 255 bins reaches the level fill and the lone fill on the column r
 A resize of an untouched vector allocates and constructs nothing: every zero-argument construction is skipped, so the first write to each page is the producer's and homes the page on the writer's memory node, which is what lets a bound team read the row mirror from its own node. A construction from a value runs as usual.
 
 - enforced by: [`untouched vector resizes without constructing`](../tests/unit/test_untouched.cpp)
-
-### view-narrows-rows-not-plane
-
-A row view narrows which rows a fit visits and leaves the plane alone: view_n_rows() is the selection, plane_n_rows() stays the storage. Every row id remains a global id into the plane, which is why grad, hess, labels and the row-major mirror stay full length whatever the view selects.
-
-- enforced by: [`Dataset: a view narrows its rows and leaves the plane alone`](../tests/unit/test_dataset.cpp)
 
 ### warm-start-config-is-the-models
 

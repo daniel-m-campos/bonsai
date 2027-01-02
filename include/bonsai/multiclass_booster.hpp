@@ -77,7 +77,7 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
         size_t const n   = train.plane_n_rows();
         size_t const n_k = n_outputs();
         begin_fit(train);
-        this->open_round_on(this->scores(), false);
+        this->open_round_on(train, this->scores(), false);
 
         std::vector<float> probs(n * n_k);
         softmax_rows(this->scores(), n, n_k, probs);
@@ -100,9 +100,7 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
                 });
             auto [tree, leaf_values, leaf_ids, leaf_bounds] = this->grower().grow(
                 train, this->grad(), this->hess(), this->select_rows(train));
-            // Over the plane, one slot per (row, class), for the same reason
-            // the binary booster gives: a repeated row id must not have its
-            // prediction advanced once per occurrence.
+            // Over every row, sampled or not, as the binary booster does.
             this->advance_output(k, n, leaf_values);
             this->push_tree(std::move(tree));
             this->grower().recycle(std::move(leaf_values), std::move(leaf_ids));
@@ -151,9 +149,8 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
     }
 
   private:
-    // Log class priors over the rows this fit visits (a view counts its own
-    // labels), like lightgbm's boost_from_average, each row counted by its
-    // weight and a row with no weight left out. A class nobody carries reads
+    // Log class priors, like lightgbm's boost_from_average, each row counted
+    // by its weight and a row with no weight left out. A class nobody carries reads
     // as one row of mean weight. Only for a fresh booster: a warm start keeps
     // the priors it was loaded with.
     void seed_class_priors(Dataset const &train)

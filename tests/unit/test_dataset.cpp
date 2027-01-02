@@ -26,6 +26,7 @@
 
 using namespace bonsai; // NOLINT
 using test::build;
+using test::select_rows;
 
 namespace
 {
@@ -341,7 +342,6 @@ TEST_CASE("Dataset: from_bins returns the u8 bins it was handed",
     CHECK(ds.bins_are_u8());
     CHECK(ds.plane_n_rows() == parent.plane_n_rows());
     CHECK(ds.n_features() == parent.n_features());
-    CHECK(ds.view_n_rows() == parent.plane_n_rows());
     require_same_bins(ds, parent);
 }
 
@@ -507,7 +507,6 @@ TEST_CASE("Dataset: select_features gathers the kept columns, renumbered",
 
     REQUIRE(sub.n_features() == 2);
     CHECK(sub.plane_n_rows() == full.plane_n_rows());
-    CHECK(sub.view_n_rows() == full.plane_n_rows());
     // Names travel with the columns and land in the order asked for.
     REQUIRE(sub.mappers().feature_names().size() == 2);
     CHECK(sub.mappers().feature_names()[0] == "c");
@@ -593,47 +592,36 @@ TEST_CASE("Dataset: a column selection serves its own bins, not the parent's",
     }
 }
 
-TEST_CASE("Dataset: a column rewrite spends the row view instead of carrying it",
-          "[dataset][select_features][views]")
+TEST_CASE("Dataset: selecting rows and columns at once is one after the other",
+          "[dataset][select]")
 {
     auto const [mappers, full, batch] = build(four_feature_batch(64));
 
     std::vector<row_id_t> const     rows{10, 21, 22, 23, 40, 55};
     std::vector<feature_id_t> const keep{1, 3};
-    Dataset const view = full.with_rows(RowView::encode(rows, full.plane_n_rows()));
+    Dataset const                   both = full.select(rows, keep);
 
-    // The rewrite mints a plane whatever the rows are, so it gathers only the
-    // ones the view names: the result holds them numbered from zero and views
-    // nothing.
-    Dataset const rows_first = view.select_features(keep);
-    REQUIRE(rows_first.plane_n_rows() == rows.size());
-    CHECK(rows_first.view_n_rows() == rows.size());
-    CHECK(rows_first.row_view().is_identity());
+    REQUIRE(both.plane_n_rows() == rows.size());
+    REQUIRE(both.n_features() == keep.size());
     for (size_t k = 0; k < keep.size(); ++k)
     {
         for (size_t i = 0; i < rows.size(); ++i)
         {
-            CHECK(rows_first.bin_at(k, i) == full.bin_at(keep[k], rows[i]));
+            CHECK(both.bin_at(k, i) == full.bin_at(keep[k], rows[i]));
         }
     }
     // Labels follow the same rows, or the objective would score the wrong
     // ones with no error anywhere.
     for (size_t i = 0; i < rows.size(); ++i)
     {
-        CHECK(rows_first.labels()[i] == full.labels()[rows[i]]);
+        CHECK(both.labels()[i] == full.labels()[rows[i]]);
     }
-
-    // The other order views the rewrite instead of materializing, and the two
-    // must train the same model: same rows, same columns, same bins.
-    Dataset const cols_first = full.select_features(keep).with_rows(
-        RowView::encode(rows, full.plane_n_rows()));
-    CHECK(cols_first.view_n_rows() == rows.size());
-    CHECK(cols_first.plane_n_rows() ==
-          full.plane_n_rows()); // a view keeps the plane whole
 
     BinMappers const kept = BinMappers::from_mappers(
         std::vector<BinMapper>{mappers[1], mappers[3]}, {"b", "d"});
-    CHECK(model_bytes(rows_first, kept) == model_bytes(cols_first, kept));
+    auto const fitted = model_bytes(both, kept);
+    CHECK(fitted == model_bytes(select_rows(full, rows).select_features(keep), kept));
+    CHECK(fitted == model_bytes(select_rows(full.select_features(keep), rows), kept));
 }
 
 TEST_CASE("Dataset: select_features refuses a selection it cannot serve",
@@ -659,8 +647,8 @@ TEST_CASE("Dataset: select_features refuses a selection it cannot serve",
     }
 }
 
-TEST_CASE("Dataset: materialize gathers a view's rows into a plane of its own",
-          "[dataset][materialize]")
+TEST_CASE("Dataset: select gathers the rows it names in the order it names them",
+          "[dataset][select]")
 {
     auto const [mappers, full, batch] = build(four_feature_batch(64));
 
@@ -670,14 +658,11 @@ TEST_CASE("Dataset: materialize gathers a view's rows into a plane of its own",
     {
         rows.push_back(static_cast<row_id_t>(60 - (i * 3)));
     }
-    Dataset const done =
-        full.with_rows(RowView::encode(rows, full.plane_n_rows())).materialize();
+    Dataset const done = select_rows(full, rows);
 
     REQUIRE(done.plane_n_rows() == rows.size());
     CHECK(done.n_features() == full.n_features());
-    // The rows a scattered view had to gather are now a range, which is what
-    // materializing is for.
-    CHECK(done.row_view().is_identity());
+    CHECK(done.weights().empty());
     for (size_t f = 0; f < full.n_features(); ++f)
     {
         for (size_t i = 0; i < rows.size(); ++i)
@@ -693,30 +678,76 @@ TEST_CASE("Dataset: materialize gathers a view's rows into a plane of its own",
                              full.mappers().feature_names()));
 }
 
-TEST_CASE("Dataset: materializing a whole dataset in order changes nothing",
-          "[dataset][materialize]")
+TEST_CASE("Dataset: selecting every row in order changes nothing", "[dataset][select]")
 {
     auto const [mappers, full, batch] = build(four_feature_batch(96));
-    Dataset const copy                = full.materialize();
+    Dataset const copy                = select_rows(full, every_nth_row(96, 1));
 
-    // The identity view gathers every row in order, so the bins are the same
-    // bins and the fit takes the same path: byte identity holds here, which it
-    // does not for a permutation (a bin sums its rows in list order and float
-    // addition is not associative).
+    // The bins are the same bins in the same order, so byte identity holds
+    // here, which it does not for a permutation (a bin sums its rows in list
+    // order and float addition is not associative).
     CHECK(model_bytes(full, mappers) == model_bytes(copy, mappers));
 }
 
-TEST_CASE("Dataset: a materialized view serves its own bins",
-          "[dataset][materialize][aliasing]")
+TEST_CASE("Dataset: a fit over selected rows is the fit over those rows binned again",
+          "[dataset][select][fit]")
+{
+    size_t const        n        = 256;
+    detail::ColumnBatch weighted = four_feature_batch(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        weighted.weights.push_back(0.5F + static_cast<float>(i % 4));
+    }
+    auto const [mappers, full, batch] = build(std::move(weighted));
+    std::vector<row_id_t> rows        = every_nth_row(n, 3);
+    SECTION("scattered rows in order") {}
+    SECTION("rows in reverse")
+    {
+        std::ranges::reverse(rows);
+    }
+    SECTION("rows named more than once")
+    {
+        rows.insert(rows.end(), rows.begin(), rows.begin() + 20);
+    }
+    SECTION("more rows than the dataset holds")
+    {
+        for (size_t i = 0; i < n; ++i)
+        {
+            rows.push_back(static_cast<row_id_t>((i * 7) % n));
+        }
+        REQUIRE(rows.size() > n);
+    }
+
+    auto const gathered = [&](std::vector<float> const &column)
+    {
+        std::vector<float> out;
+        for (row_id_t const r : rows)
+        {
+            out.push_back(column[r]);
+        }
+        return out;
+    };
+    detail::ColumnBatch again{.features      = {},
+                              .labels        = gathered(batch.labels),
+                              .weights       = gathered(batch.weights),
+                              .feature_names = batch.feature_names};
+    for (std::vector<float> const &column : batch.features)
+    {
+        again.features.push_back(gathered(column));
+    }
+    CHECK(model_bytes(select_rows(full, rows), mappers) ==
+          model_bytes(Dataset::bin(again, mappers, {}), mappers));
+}
+
+TEST_CASE("Dataset: selected rows serve their own bins", "[dataset][select][aliasing]")
 {
     auto const [mappers, full, batch] = build(four_feature_batch(64));
 
     std::vector<row_id_t> const rows{5, 6, 7, 8};
-    Dataset const               done =
-        full.with_rows(RowView::encode(rows, full.plane_n_rows())).materialize();
+    Dataset const               done = select_rows(full, rows);
 
     // cols_ and row_major_ are shared across Dataset copies by design; a
-    // materialization that copied the parent would serve 64 rows here.
+    // selection that copied the parent would serve 64 rows here.
     REQUIRE(done.plane_n_rows() == 4);
     auto const mirror = done.mirror().bins();
     REQUIRE(mirror.size() == done.plane_n_rows() * done.n_features());
@@ -729,45 +760,30 @@ TEST_CASE("Dataset: a materialized view serves its own bins",
     }
 }
 
-// INVARIANT: view-narrows-rows-not-plane
-// A row view narrows which rows a fit visits and leaves the plane alone:
-// view_n_rows() is the selection, plane_n_rows() stays the storage. Every row
-// id remains a global id into the plane, which is why grad, hess, labels and
-// the row-major mirror stay full length whatever the view selects.
-TEST_CASE("Dataset: a view narrows its rows and leaves the plane alone",
-          "[dataset][view][invariant]")
+TEST_CASE("Dataset: select refuses rows it cannot serve", "[dataset][select][edge]")
 {
-    Dataset const ds = build(four_feature_batch(512)).ds;
+    Dataset const full = build(four_feature_batch(32)).ds;
 
-    auto const    ids  = every_nth_row(512, 3);
-    Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
+    SECTION("a row past the last one")
+    {
+        CHECK_THROWS_AS(select_rows(full, {0, 32, 1}), std::invalid_argument);
+        CHECK_THROWS_WITH(select_rows(full, {0, 32, 1}),
+                          Catch::Matchers::ContainsSubstring("row 32") &&
+                              Catch::Matchers::ContainsSubstring("32 rows"));
+    }
 
-    CHECK(view.view_n_rows() == ids.size());
-    CHECK(view.plane_n_rows() == ds.plane_n_rows());
-    CHECK(view.labels().size() == ds.plane_n_rows());
+    SECTION("no rows at all")
+    {
+        CHECK_THROWS_AS(select_rows(full, {}), std::invalid_argument);
+        CHECK_THROWS_WITH(select_rows(full, {}),
+                          Catch::Matchers::ContainsSubstring("no rows"));
+    }
 }
 
-TEST_CASE("a view copies nothing, not even its labels", "[dataset][view]")
+TEST_CASE("a rewrite owns its labels rather than sharing them", "[dataset][select]")
 {
-    // Pointer identity, not equality: a deep copy would compare equal and
-    // pass a value check while costing 64MB per view at 16M rows, which is
-    // the cost a row view exists to avoid.
-    detail::ColumnBatch weighted = four_feature_batch(512);
-    weighted.weights.assign(512, 1.5F);
-    Dataset const ds = build(std::move(weighted)).ds;
-
-    auto const    ids  = every_nth_row(512, 3);
-    Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
-
-    CHECK(view.labels().data() == ds.labels().data());
-    CHECK(view.weights().data() == ds.weights().data());
-    CHECK(&view.mappers() == &ds.mappers());
-}
-
-TEST_CASE("a rewrite owns its labels rather than sharing them", "[dataset][view]")
-{
-    // The other half of the contract: select_features gathers, so the result
-    // must NOT alias the parent, or freeing the parent would strand it.
+    // select_features gathers, so the result must NOT alias the parent, or freeing the
+    // parent would strand it.
     Dataset const                   ds   = build(four_feature_batch(256)).ds;
     std::vector<feature_id_t> const keep = {2, 0};
     Dataset const                   sub  = ds.select_features(keep);
@@ -850,56 +866,54 @@ TEST_CASE("Dataset: other labels share the bin store", "[dataset][labels][invari
     }
 }
 
-TEST_CASE("Dataset: other labels on a view land on the view's rows",
-          "[dataset][labels][view]")
+TEST_CASE("Dataset: other labels follow a selection's own rows",
+          "[dataset][labels][select]")
 {
     size_t const n                  = 256;
     auto const [mappers, ds, batch] = build(four_feature_batch(n));
     auto const    rows              = every_nth_row(n, 3);
-    Dataset const view              = ds.with_rows(RowView::encode(rows, n));
+    Dataset const selected          = select_rows(ds, rows);
 
     std::vector<float> whole(n);
     for (size_t i = 0; i < n; ++i)
     {
         whole[i] = static_cast<float>((i * 5) % 13);
     }
-    std::vector<float> const given = view.row_view().gather(whole);
-
-    Dataset const relabeled = view.with_labels(given);
-
-    CHECK(&relabeled.store() == &ds.store());
-    CHECK(relabeled.view_n_rows() == rows.size());
-    CHECK(relabeled.labels().size() == n);
-    CHECK(relabeled.row_view().gather(relabeled.labels()) == given);
-
-    SECTION("relabeling then narrowing is narrowing then relabeling")
+    std::vector<float> given;
+    for (row_id_t const r : rows)
     {
-        Dataset const narrowed =
-            ds.with_labels(whole).with_rows(RowView::encode(rows, n));
-        CHECK(model_bytes(narrowed, mappers) == model_bytes(relabeled, mappers));
-        CHECK(std::ranges::equal(narrowed.materialize().labels(),
-                                 relabeled.materialize().labels()));
+        given.push_back(whole[r]);
     }
 
-    SECTION("weights given to a view follow its order")
+    Dataset const relabeled = selected.with_labels(given);
+
+    CHECK(&relabeled.store() == &selected.store());
+    CHECK(relabeled.plane_n_rows() == rows.size());
+    CHECK(std::ranges::equal(relabeled.labels(), given));
+
+    SECTION("relabeling then selecting is selecting then relabeling")
+    {
+        Dataset const relabeled_first = select_rows(ds.with_labels(whole), rows);
+        CHECK(std::ranges::equal(relabeled_first.labels(), given));
+        CHECK(model_bytes(relabeled_first, mappers) == model_bytes(relabeled, mappers));
+    }
+
+    SECTION("weights given to a selection follow its order")
     {
         std::vector<float> ramp(rows.size());
         for (size_t i = 0; i < ramp.size(); ++i)
         {
             ramp[i] = 1.0F + static_cast<float>(i % 3);
         }
-        Dataset const reweighted = view.with_labels(given, floats_view{ramp});
-        CHECK(reweighted.weights().size() == n);
-        CHECK(reweighted.row_view().gather(reweighted.weights()) == ramp);
+        CHECK(std::ranges::equal(
+            selected.with_labels(given, floats_view{ramp}).weights(), ramp));
     }
 
-    SECTION("a row the view names twice takes one label")
+    SECTION("a row selected twice takes a label for each copy")
     {
-        std::vector<row_id_t> const twice{4, 9, 4};
-        Dataset const               bootstrap = ds.with_rows(RowView::encode(twice, n));
-        CHECK_NOTHROW(bootstrap.with_labels(std::vector<float>{1.0F, 2.0F, 1.0F}));
-        REQUIRE_THROWS_WITH(bootstrap.with_labels(std::vector<float>{1.0F, 2.0F, 3.0F}),
-                            Catch::Matchers::ContainsSubstring("more than once"));
+        std::vector<float> const distinct{1.0F, 2.0F, 3.0F};
+        CHECK(std::ranges::equal(
+            select_rows(ds, {4, 9, 4}).with_labels(distinct).labels(), distinct));
     }
 }
 
@@ -987,17 +1001,19 @@ TEST_CASE("the mirror's block layout is what it claims", "[dataset][mirror]")
     }
 }
 
-TEST_CASE("a view shares its parent's bin store; a rewrite owns one",
+TEST_CASE("a copy shares its parent's bin store; a rewrite owns one",
           "[dataset][store]")
 {
     // The store is the sharing unit: one per binned matrix, shared by every
-    // view over it, owned outright by a rewrite. Pointer identity, because
-    // identity is what the device cache keys its uploads off.
+    // copy and relabeling of it, owned outright by a rewrite. Pointer
+    // identity, because identity is what the device cache keys its uploads
+    // off.
     Dataset const ds = build(four_feature_batch(256)).ds;
 
-    auto const    ids  = every_nth_row(256, 2);
-    Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
-    CHECK(&view.store() == &ds.store());
+    Dataset const copy = ds; // NOLINT(performance-unnecessary-copy-initialization)
+    CHECK(&copy.store() == &ds.store());
+    CHECK(copy.labels().data() == ds.labels().data());
+    CHECK(&select_rows(ds, every_nth_row(256, 2)).store() != &ds.store());
 
     std::vector<feature_id_t> const keep = {2, 0};
     Dataset const                   sub  = ds.select_features(keep);
@@ -1005,8 +1021,8 @@ TEST_CASE("a view shares its parent's bin store; a rewrite owns one",
 }
 
 // INVARIANT: fit-id-gates-resident-reuse
-// A row-narrowed view mints a FitId distinct from its parent's, and a copy
-// shares one. Anything caching against a Dataset keys on these tokens, so an
+// Selected rows mint a FitId distinct from their parent's, and a copy shares
+// one. Anything caching against a Dataset keys on these tokens, so an
 // equal token means "the same fit" with no allocator caveat: the device
 // resident state is armed for ONE FitId, and a token that compared equal
 // across two different fits would leave the previous fit's labels, scores and
@@ -1019,15 +1035,15 @@ TEST_CASE("identity tokens: minted, shared by copies, distinct per fit",
     // allocator or stack-slot reuse; minted counters cannot.
     auto const [mappers, ds, batch] = build(four_feature_batch(128));
 
-    // A copy is the same fit; a view is a different fit over the same labels.
+    // A copy is the same fit; selected rows are a different fit over labels
+    // of their own.
     Dataset const copy = ds;
     CHECK(copy.fit_identity() == ds.fit_identity());
     CHECK(copy.labels_identity() == ds.labels_identity());
 
-    auto const    ids  = every_nth_row(128, 2);
-    Dataset const view = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
-    CHECK(view.fit_identity() != ds.fit_identity());
-    CHECK(view.labels_identity() == ds.labels_identity());
+    Dataset const selected = select_rows(ds, every_nth_row(128, 2));
+    CHECK(selected.fit_identity() != ds.fit_identity());
+    CHECK(selected.labels_identity() != ds.labels_identity());
 
     // A second bin of the same data is a different fit AND different labels,
     // however the allocator placed it.
@@ -1074,11 +1090,11 @@ TEST_CASE("Dataset: binning refuses a width the mappers do not describe",
 
 // INVARIANT: label-block-rows-by-targets
 // The label block is n_rows x n_targets row-major: target k of row r sits at
-// r * n_targets + k, and a view gathers whole rows of it, so a rewrite of the
-// view's rows carries every target of every selected row in view order. A
-// vector y is the block at width 1, which is why every single-target reader
-// of labels() is untouched by the width.
-TEST_CASE("Dataset: a label block of K targets keeps its width through a view",
+// r * n_targets + k, and select gathers whole rows of it, so selected rows
+// carry every target in the order the rows were named. A vector y is the
+// block at width 1, which is why every single-target reader of labels() is
+// untouched by the width.
+TEST_CASE("Dataset: a label block of K targets keeps its width through select",
           "[dataset][labels]")
 {
     size_t const       n       = 16;
@@ -1110,17 +1126,17 @@ TEST_CASE("Dataset: a label block of K targets keeps its width through a view",
         CHECK(narrow.plane_n_rows() == n);
     }
 
-    SECTION("a view gathers whole rows of the block")
+    SECTION("select gathers whole rows of the block")
     {
         std::vector<row_id_t> const rows{5, 2, 11};
-        Dataset const view = wide.with_rows(RowView::encode(rows, n)).materialize();
-        REQUIRE(view.n_targets() == k);
-        REQUIRE(view.labels().size() == rows.size() * k);
+        Dataset const               selected = select_rows(wide, rows);
+        REQUIRE(selected.n_targets() == k);
+        REQUIRE(selected.labels().size() == rows.size() * k);
         for (size_t i = 0; i < rows.size(); ++i)
         {
             for (size_t j = 0; j < k; ++j)
             {
-                CHECK(view.labels()[(i * k) + j] == block[(rows[i] * k) + j]);
+                CHECK(selected.labels()[(i * k) + j] == block[(rows[i] * k) + j]);
             }
         }
     }

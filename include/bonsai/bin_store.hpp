@@ -78,7 +78,7 @@ class IngestPlane
 // The binned matrix wherever it lives, plus the cuts that make it readable.
 //
 // This is the sharing unit: one store per binned matrix, held by shared_ptr
-// from every Dataset over it, so a row view costs a pointer and the device
+// from every Dataset over it, so other labels cost a pointer and the device
 // cache can key uploads off an address that lives as long as the bins do.
 //
 // Everything inside is fixed once built. The two lazy caches (host columns of

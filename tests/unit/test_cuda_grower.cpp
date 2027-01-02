@@ -238,13 +238,12 @@ TEST_CASE("CudaObliviousGrower device eval walk matches the host binned walk",
     check_device_eval_parity<CudaObliviousGrower>(4);
 }
 
-// The eval plane over a row view: the seed, the scores and the loss are
-// view-length and position-indexed, the bin rows follow the view's ids, and
-// a parent whose plane already lives on the device is walked in place. The
-// host reference is the binned walk over the same ids and the host objective
-// over the gathered labels.
-TEST_CASE("CudaDepthwiseGrower device eval walk honors a row view",
-          "[cuda][grower][eval][view]")
+// The eval plane over selected rows: the seed, the scores and the loss follow
+// the order the rows were named in, whether the parent's plane lives on the
+// host or on the device. The host reference is the binned walk over the same
+// ids of the parent and the host objective over the gathered labels.
+TEST_CASE("CudaDepthwiseGrower device eval walk scores selected rows",
+          "[cuda][grower][eval][rows]")
 {
     test::skip_without_cuda("no usable CUDA device");
     auto        scenario = random_scenario();
@@ -260,14 +259,14 @@ TEST_CASE("CudaDepthwiseGrower device eval walk honors a row view",
     auto const   sb = detail::split_bins(grown.tree, ds);
     size_t const n  = ds.plane_n_rows();
 
-    auto const check_view = [&](Dataset const &parent, std::vector<row_id_t> const &ids)
+    auto const check_rows = [&](Dataset const &parent, std::vector<row_id_t> const &ids)
     {
-        Dataset const        view = parent.with_rows(RowView::encode(ids, n));
+        Dataset const        selected = test::select_rows(parent, ids);
         std::vector<float>   host(ids.size(), 0.25F);
         std::vector<float>   dev = host;
         std::optional<float> loss;
-        REQUIRE(grower.eval_begin(view, DeviceObjective{}, dev));
-        REQUIRE(grower.eval_accumulate(grown.tree, view, lr, dev, loss));
+        REQUIRE(grower.eval_begin(selected, DeviceObjective{}, dev));
+        REQUIRE(grower.eval_accumulate(grown.tree, selected, lr, dev, loss));
         REQUIRE(!loss.has_value());
         for (size_t k = 0; k < ids.size(); ++k)
         {
@@ -277,14 +276,12 @@ TEST_CASE("CudaDepthwiseGrower device eval walk honors a row view",
         }
 
         std::vector<float> dev2(ids.size(), 0.25F);
-        REQUIRE(grower.eval_begin(view, DeviceMse{}, dev2));
+        REQUIRE(grower.eval_begin(selected, DeviceMse{}, dev2));
         std::optional<float> dev_loss;
-        REQUIRE(grower.eval_accumulate(grown.tree, view, lr, dev2, dev_loss));
+        REQUIRE(grower.eval_accumulate(grown.tree, selected, lr, dev2, dev_loss));
         REQUIRE(dev_loss.has_value());
-        auto const  labels = view.row_view().gather(parent.labels());
-        float const host_loss =
-            MSEObjective::eval(floats_view{host.data(), host.size()},
-                               floats_view{labels.data(), labels.size()});
+        float const host_loss = MSEObjective::eval(
+            floats_view{host.data(), host.size()}, selected.labels());
         REQUIRE_THAT(*dev_loss, Catch::Matchers::WithinAbs(host_loss, 1e-5));
     };
 
@@ -294,33 +291,33 @@ TEST_CASE("CudaDepthwiseGrower device eval walk honors a row view",
 
     SECTION("a contiguous range of a host plane")
     {
-        check_view(ds, range);
+        check_rows(ds, range);
     }
 
     SECTION("a gather with a repeated row of a host plane")
     {
-        check_view(ds, gather);
+        check_rows(ds, gather);
     }
 
     SECTION("a seed of the wrong length declines")
     {
-        Dataset const            view = ds.with_rows(RowView::encode(gather, n));
+        Dataset const            selected = test::select_rows(ds, gather);
         std::vector<float> const seed(n, 0.25F);
-        REQUIRE(!grower.eval_begin(view, DeviceObjective{}, seed));
+        REQUIRE(!grower.eval_begin(selected, DeviceObjective{}, seed));
         std::vector<float>   scores(gather.size(), 0.25F);
         std::optional<float> loss;
-        REQUIRE(!grower.eval_accumulate(grown.tree, view, lr, scores, loss));
+        REQUIRE(!grower.eval_accumulate(grown.tree, selected, lr, scores, loss));
     }
 
-    SECTION("a device-ingested parent is walked in place")
+    SECTION("rows selected from a device-ingested parent")
     {
         auto const plane = cuda_ingest(scenario.built.batch, scenario.built.mappers);
         REQUIRE(plane);
         auto const dev_ds = Dataset::bin(scenario.built.batch, scenario.built.mappers,
                                          DataConfig{}, plane);
-        check_view(dev_ds, range);
-        check_view(dev_ds, gather);
-        check_view(dev_ds, scenario.rows);
+        check_rows(dev_ds, range);
+        check_rows(dev_ds, gather);
+        check_rows(dev_ds, scenario.rows);
     }
 }
 

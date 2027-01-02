@@ -40,12 +40,9 @@ inline size_t rows_in(row_run_view runs)
     return n;
 }
 
-// Which of a Dataset's rows a fit visits, in one of three forms chosen by
-// run-length encoding whatever the caller passed. The ids are GLOBAL ids into
-// the Dataset's plane: a view narrows the fit's row list and changes nothing
-// about the plane's geometry, so grad, hess, labels and the row-major mirror
-// stay full length and globally indexed (invariants:
-// view-narrows-rows-not-plane).
+// A list of a Dataset's rows, in one of three forms chosen by run-length
+// encoding whatever the caller passed. The list a Dataset gives is always
+// every row in order.
 //
 // The forms differ only in storage. Range is two integers, which is what
 // makes is_identity() a comparison rather than a scan over the row list.

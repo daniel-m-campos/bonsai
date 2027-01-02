@@ -172,7 +172,7 @@ TEST_CASE("a plane that gathers its own columns is never brought home", "[datase
     }
 }
 
-TEST_CASE("a gathering plane is handed the view's rows, not the plane's", "[dataset]")
+TEST_CASE("a gathering plane is handed the rows selected, in their order", "[dataset]")
 {
     auto const batch   = three_column_batch();
     auto const mappers = BinMappers::fit(batch, BinMapperConfig{});
@@ -182,14 +182,13 @@ TEST_CASE("a gathering plane is handed the view's rows, not the plane's", "[data
 
     auto const                  ds  = Dataset::bin(batch, mappers, DataConfig{}, plane);
     std::vector<row_id_t> const ids = {3, 1};
-    auto const viewed = ds.with_rows(RowView::encode(ids, ds.plane_n_rows()));
-    std::vector<feature_id_t> keep = {1};
-    auto const                sub  = viewed.select_features(keep);
+    std::vector<feature_id_t> const keep = {1};
+    auto const                      sub  = ds.select(ids, keep);
 
     CHECK(plane->materialized == 0);
     REQUIRE(sub.plane_n_rows() == 2);
     REQUIRE(sub.n_features() == 1);
-    // Rows renumber from zero in the order the view names them.
+    // Rows renumber from zero in the order they were named.
     CHECK(sub.bin_at(0, 0) == twin.bin_at(1, 3));
     CHECK(sub.bin_at(0, 1) == twin.bin_at(1, 1));
     CHECK(sub.labels()[0] == batch.labels[3]);

@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -21,7 +20,6 @@
 #include "bonsai/detail/column_batch.hpp"
 #include "bonsai/detail/perf.hpp"
 #include "bonsai/parallel.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/types.hpp"
 
 namespace bonsai
@@ -49,32 +47,38 @@ size_t label_width(size_t n_labels, size_t n_rows)
     return n_labels / n_rows;
 }
 
-std::vector<float> laid_over_plane(RowView const &rows, floats_view values,
-                                   size_t width, std::string_view what)
+void require_rows_held(std::span<row_id_t const> rows, size_t n_rows)
 {
-    if (rows.is_identity())
+    if (rows.empty())
     {
-        return {values.begin(), values.end()};
+        throw std::invalid_argument("Dataset::select: no rows named; a dataset with "
+                                    "no rows has nothing to fit");
     }
-    RowIndex const     index{rows};
-    std::vector<float> plane(rows.parent_rows() * width);
-    std::vector<bool>  placed(rows.parent_rows(), false);
-    for (size_t k = 0; k < index.size(); ++k)
+    auto const past =
+        std::ranges::find_if(rows, [n_rows](row_id_t r) { return r >= n_rows; });
+    if (past != rows.end())
     {
-        auto const given = values.subspan(k * width, width);
-        auto const home  = std::span{plane}.subspan(index[k] * width, width);
-        if (placed[index[k]] && !std::ranges::equal(given, home))
-        {
-            throw std::invalid_argument(
-                "Dataset::with_labels: the view names row " + std::to_string(index[k]) +
-                " more than once and the " + std::string(what) +
-                " given for it differ; a plane row holds one value, so give "
-                "every position of a repeated row the same one");
-        }
-        std::ranges::copy(given, home.begin());
-        placed[index[k]] = true;
+        throw std::invalid_argument("Dataset::select: row " + std::to_string(*past) +
+                                    " is past the last of this dataset's " +
+                                    std::to_string(n_rows) + " rows");
     }
-    return plane;
+}
+
+std::vector<float> gather_rows(floats_view values, std::span<row_id_t const> rows,
+                               size_t width)
+{
+    std::vector<float> gathered;
+    if (values.empty())
+    {
+        return gathered;
+    }
+    gathered.reserve(rows.size() * width);
+    for (row_id_t const r : rows)
+    {
+        auto const row = values.subspan(r * width, width);
+        gathered.insert(gathered.end(), row.begin(), row.end());
+    }
+    return gathered;
 }
 } // namespace
 
@@ -92,7 +96,6 @@ Dataset Dataset::mint(std::shared_ptr<BinStore const> store, std::vector<float> 
                       std::vector<float> weights)
 {
     Dataset ds;
-    ds.rows_               = RowView::all(store->n_rows());
     ds.store_              = std::move(store);
     ds.id_                 = mint_fit_id();
     size_t const n_targets = label_width(labels.size(), ds.store_->n_rows());
@@ -256,47 +259,22 @@ Dataset Dataset::from_bins(BinColumns cols, BinMappers mappers, floats_view labe
 
 Dataset Dataset::select_features(std::span<feature_id_t const> keep) const
 {
-    std::vector<row_id_t> const ids =
-        rows_.is_identity() ? std::vector<row_id_t>{} : rows_.materialize();
-    return mint(store_->select_columns(keep, ids),
-                rows_.gather(meta_->labels, meta_->n_targets),
-                meta_->weights.empty() ? std::vector<float>{}
-                                       : rows_.gather(meta_->weights));
+    return mint(store_->select_columns(keep, {}), meta_->labels, meta_->weights);
 }
 
-Dataset Dataset::materialize() const
+Dataset Dataset::select(std::span<row_id_t const>     rows,
+                        std::span<feature_id_t const> keep) const
 {
-    std::vector<feature_id_t> all(store_->n_features());
-    std::iota(all.begin(), all.end(), feature_id_t{0});
-    return select_features(all);
-}
-
-Dataset Dataset::with_rows(RowView rows) const
-{
-    if (rows.parent_rows() != store_->n_rows())
-    {
-        throw std::invalid_argument("Dataset::with_rows: the row view describes " +
-                                    std::to_string(rows.parent_rows()) +
-                                    " rows and this dataset holds " +
-                                    std::to_string(store_->n_rows()));
-    }
-    if (!rows.can_fit(store_->n_rows()))
-    {
-        throw std::invalid_argument(
-            "Dataset::with_rows: the row view names a row past the last of this "
-            "dataset's " +
-            std::to_string(store_->n_rows()));
-    }
-    Dataset view = *this;
-    view.rows_   = std::move(rows);
-    view.id_     = mint_fit_id();
-    return view;
+    require_rows_held(rows, store_->n_rows());
+    return mint(store_->select_columns(keep, rows),
+                gather_rows(meta_->labels, rows, meta_->n_targets),
+                gather_rows(meta_->weights, rows, 1));
 }
 
 Dataset Dataset::with_labels(floats_view                labels,
                              std::optional<floats_view> weights) const
 {
-    size_t const n = view_n_rows();
+    size_t const n = plane_n_rows();
     if (n == 0 || labels.empty() || labels.size() % n != 0)
     {
         throw std::invalid_argument(
@@ -313,13 +291,12 @@ Dataset Dataset::with_labels(floats_view                labels,
     size_t const n_targets = labels.size() / n;
     Dataset      relabeled = *this;
     relabeled.id_          = mint_fit_id();
-    relabeled.meta_        = std::make_shared<Meta const>(Meta{
-               .labels    = laid_over_plane(rows_, labels, n_targets, "labels"),
-               .weights   = !weights           ? meta_->weights
-                            : weights->empty() ? std::vector<float>{}
-                                               : laid_over_plane(rows_, *weights, 1, "weights"),
-               .n_targets = n_targets,
-               .id        = mint_labels_id()});
+    relabeled.meta_        = std::make_shared<Meta const>(
+        Meta{.labels    = {labels.begin(), labels.end()},
+                    .weights   = weights ? std::vector<float>{weights->begin(), weights->end()}
+                                         : meta_->weights,
+                    .n_targets = n_targets,
+                    .id        = mint_labels_id()});
     return relabeled;
 }
 

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <string>
 #include <utility>
@@ -160,6 +161,14 @@ inline std::vector<row_id_t> iota_rows(size_t n)
         v[i] = i;
     }
     return v;
+}
+
+// `rows` of `ds` under every feature, as the dataset of their own select gives.
+inline Dataset select_rows(Dataset const &ds, std::vector<row_id_t> const &rows)
+{
+    std::vector<feature_id_t> every_feature(ds.n_features());
+    std::iota(every_feature.begin(), every_feature.end(), feature_id_t{0});
+    return ds.select(rows, every_feature);
 }
 
 struct ScenarioInputs

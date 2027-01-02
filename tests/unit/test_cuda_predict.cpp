@@ -112,7 +112,7 @@ TEST_CASE("cuda_predict matches the host binned walk", "[cuda][predict]")
     }
 }
 
-TEST_CASE("cuda_predict walks a row view of the plane", "[cuda][predict][view]")
+TEST_CASE("cuda_predict walks a row list over the plane", "[cuda][predict][rows]")
 {
     test::skip_without_cuda("device predict needs a usable CUDA device");
     auto const batch   = test::random_batch(4096, 5, 19);
@@ -132,13 +132,12 @@ TEST_CASE("cuda_predict walks a row view of the plane", "[cuda][predict][view]")
     REQUIRE(plan);
 
     size_t const n          = ds.plane_n_rows();
-    auto const   check_view = [&](std::vector<row_id_t> const &ids)
+    auto const   check_rows = [&](std::vector<row_id_t> const &ids)
     {
-        RowView const      view = RowView::encode(ids, n);
         std::vector<float> host(ids.size(), 0.0F);
         std::vector<float> dev(ids.size(), 0.0F);
         REQUIRE(cuda_predict(*plan, *plane, n, ds.n_features(), ids, 0, dev));
-        booster.predict_at_binned(ds.with_rows(view), host, 0);
+        booster.predict_at_binned(test::select_rows(ds, ids), host, 0);
         for (size_t k = 0; k < ids.size(); ++k)
         {
             REQUIRE(dev[k] == host[k]);
@@ -149,7 +148,7 @@ TEST_CASE("cuda_predict walks a row view of the plane", "[cuda][predict][view]")
     {
         std::vector<row_id_t> ids(1500);
         std::iota(ids.begin(), ids.end(), row_id_t{1000});
-        check_view(ids);
+        check_rows(ids);
     }
 
     SECTION("a scattered gather")
@@ -161,12 +160,12 @@ TEST_CASE("cuda_predict walks a row view of the plane", "[cuda][predict][view]")
         {
             id = pick(rng);
         }
-        check_view(ids);
+        check_rows(ids);
     }
 
     SECTION("a repeated row")
     {
-        check_view({7, 7, 4095, 0, 7});
+        check_rows({7, 7, 4095, 0, 7});
     }
 
     SECTION("an output of the wrong length declines")

@@ -17,13 +17,12 @@ namespace bonsai
 // them in place; the booster recomputes both from the objective every
 // iteration, so the scaling never outlives the tree it was drawn for.
 //
-// `candidates` is the row universe the draw may pick from, which is the
-// Dataset's row view: every row of the plane for a plain fit, the selected
-// ones for a view. A sampler emits ids out of that list, never positions into
-// it, so grad, hess and the bins stay globally indexed. `out` holds the draw
-// and is at least as long as the candidate list; the return is how much of it
-// was written. `round` is the boosting round the draw is for, counted from
-// the model's first.
+// `candidates` is the row universe the draw may pick from, which in a fit is
+// every row of the Dataset in order. A sampler emits ids out of that list,
+// never positions into it, so grad, hess and the bins index by row id. `out` holds the
+// draw and is at least as long as the candidate list; the return is how much of it was
+// written. `round` is the boosting round the draw is for, counted from the model's
+// first.
 template <typename T>
 concept Sampler =
     std::constructible_from<T, Config const &> &&
@@ -115,11 +114,10 @@ struct MvsSampler
 // What the booster needs to know about a sampler without naming one. Two
 // independent questions, both answered at compile time:
 //
-//   copies_view_verbatim  the emitted list IS the dataset's row view, in
-//                         order, so the view's own descriptor already
-//                         describes it: identity is a constant-time read, its
-//                         runs let the column fill take subspans, and the
-//                         per-tree refill can be skipped entirely.
+//   copies_view_verbatim  the emitted list IS the candidate list, in order,
+//                         so a fit's list is every row: identity is a
+//                         constant-time answer and the per-tree refill can be
+//                         skipped entirely.
 //   reads_gradients       sample() inspects grad/hess, so a fit that derives
 //                         them on the device cannot leave them there.
 //

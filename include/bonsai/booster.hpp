@@ -488,9 +488,21 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     }
 
     // Opens the next tree's round: its shrinkage lands on the training
-    // scores before gradients, wherever the scores currently live.
-    void open_round_on(std::span<float> scores, bool on_device)
+    // scores before gradients, wherever the scores currently live. The
+    // scores, the gradients and the row buffers are sized by the fit's first
+    // Dataset, so a round on one of another length is refused with
+    // std::invalid_argument. Pinned by the "moved to a dataset of another
+    // length" cases.
+    void open_round_on(Dataset const &train, std::span<float> scores, bool on_device)
     {
+        if (scores.size() != train.plane_n_rows() * n_outputs_)
+        {
+            throw std::invalid_argument("this booster's fit holds " +
+                                        std::to_string(scores.size() / n_outputs_) +
+                                        " rows and the dataset has " +
+                                        std::to_string(train.plane_n_rows()) +
+                                        " rows; a fit stays on datasets of one length");
+        }
         float const factor = shrink_.open_round(n_iters());
         if (factor == 1.0F)
         {
@@ -631,13 +643,11 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         }
     }
 
-    // Fills row_indices_ for this tree from the Dataset's row view, which is
-    // every row of the plane unless the caller subset it. AllRowsSampler is
-    // deterministic, so once row_indices_ holds this fit's rows (known by its
-    // minted token, pinned by row-list-follows-the-fit) the per-tree refill,
-    // a measurable membw cost at scale, is skipped; the content is
-    // byte-identical to materializing every tree, so the model is unchanged.
-    // Other samplers draw fresh indices each tree out of the same list.
+    // Fills row_indices_ for this tree from every row of the Dataset.
+    // AllRowsSampler is deterministic, so once row_indices_ holds this fit's
+    // rows (known by its minted token) the per-tree refill, a measurable
+    // membw cost at scale, is skipped. Other samplers draw fresh indices each
+    // tree out of the same list.
     size_t refill_row_indices(Dataset const &train)
     {
         RowView const &view     = train.row_view();
@@ -664,14 +674,14 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     }
 
     // What the fills may assume about this tree's row list. Constant time
-    // when the sampler copied the view verbatim; a drawing sampler builds its
-    // own list, so its shape is derived behind the view's veto.
+    // when the sampler emits every candidate; a drawing sampler builds its
+    // own list, so its shape is read off the list.
     RowShape selection_shape(Dataset const &train, size_t n_selected) const
     {
         RowView const &view = train.row_view();
         if constexpr (sampler_traits<sampler_type>::copies_view_verbatim)
         {
-            return {.identity = view.is_identity(), .runs = view.runs()};
+            return {.identity = view.is_identity(), .runs = {}};
         }
         else
         {
@@ -918,11 +928,8 @@ gather_residuals(size_t n_leaves, std::vector<node_id_t> const &leaf_ids,
 
 // Each leaf's value becomes the objective's optimum over the residuals of
 // the rows it covers, clamped into leaf_bounds[leaf] when the grower left
-// a fence. The rows are the fit's, which for a view is the view's: a row
-// outside it was never carried through this tree, so its leaf id names a
-// leaf it does not belong to. The identity view is every row. A row with
-// no weight adds no residual, and a leaf holding only such rows keeps the
-// grower's value. Each leaf is renewed by one thread over its residuals in
+// a fence. A row with no weight adds no residual, and a leaf holding only such rows
+// keeps the grower's value. Each leaf is renewed by one thread over its residuals in
 // row order, so the values are the same at any thread count (invariants:
 // leaf-renewal-holds-at-any-thread-count).
 template <typename Tree, typename Obj, typename Sample>
@@ -1064,8 +1071,7 @@ struct ResidentState
 
 // The per-fit half of resident-objective-eligibility: no DART, the escape
 // hatch unset, and no leaf table the host must reproject, which
-// reproject_monotone_on_host decides. A view is eligible: the epilogue walks
-// its rows and leaves the rest untouched. Pinned by "Booster: a monotone
+// reproject_monotone_on_host decides. Pinned by "Booster: a monotone
 // oblivious renewal reprojects on the host".
 inline bool resident_round_open(float dart_drop_rate, bool reproject_on_host)
 {
@@ -1142,7 +1148,7 @@ class Booster final : public Ensemble<Gr, Sa>
     void update_one_iter(Dataset const &train) override
     {
         begin_fit(train);
-        this->open_round_on(scores_, resident_.active);
+        this->open_round_on(train, scores_, resident_.active);
 
         if (try_resident_round(train))
         {
@@ -1217,14 +1223,9 @@ class Booster final : public Ensemble<Gr, Sa>
         }
         else
         {
-            // Over the PLANE, not the view, and that is not an oversight. A
-            // row id may repeat in a view (a with-replacement draw is the
-            // point of allowing it), and scores_ holds one slot per row: the
-            // repeat earns its extra weight by being read twice in the
-            // histogram, not by having its prediction advanced twice. Walking
-            // the view here would do exactly that and desynchronize the row's
-            // score from the model. Rows the view omits are safe for a
-            // different reason, stated on RecycledOutputs.
+            // Over every row, not the sampled ones: a row the draw left out
+            // was routed through this tree too, and its score owes the leaf
+            // it landed in.
             parallel::for_each_index(
                 scores_.size(), [&](size_t i)
                 { scores_[i] += config().learning_rate * leaf_values[i]; });

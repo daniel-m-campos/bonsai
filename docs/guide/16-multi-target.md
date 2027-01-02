@@ -50,7 +50,7 @@ Limit: the device and host eval loss series are not bit-identical. The device su
 
 ## In the code
 
-- **The label block.** A `Dataset` carries its labels as an `n_rows x n_targets` row-major block (`Dataset::n_targets`), a vector `y` being the block at width 1, and a row view gathers whole rows of it. `bonsai.Dataset(X, Y)` with a 2-D `Y` builds one.
+- **The label block.** A `Dataset` carries its labels as an `n_rows x n_targets` row-major block (`Dataset::n_targets`), a vector `y` being the block at width 1, and `Dataset::select` gathers whole rows of it. `bonsai.Dataset(X, Y)` with a 2-D `Y` builds one.
 - **The booster.** [`include/bonsai/multi_output_booster.hpp`](../../include/bonsai/multi_output_booster.hpp): `MultiOutputBooster<Obj, Gr, Sa>` copies target $k$'s column out of the score matrix, runs the single-output objective's `compute` and leaf renewal on it unchanged, and writes the tree's leaf values back into column $k$. `MultiOutputEnsemble` holds the code that this booster shares with the multiclass booster ([chapter 12](12-multiclass.md)): the $K$-wide score matrix, init scores, raw scores, save, and load.
 - **The parameter.** `objective.n_targets` (integer, default 1) sets how many trees each round grows, one per target. The Python estimators set it from the width of a 2-D `y` and do not take it as an argument. `bonsai.train` raises `ValueError` if you set a value other than 1 that differs from the number of label columns in the `Dataset`. A saved model stores it only when it is above 1, so a model saved before the parameter existed loads unchanged.
 

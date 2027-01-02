@@ -42,12 +42,12 @@ enum class FitId : uint64_t
 };
 
 // The binned training matrix plus everything a fit reads beside it: labels,
-// weights, cuts, names, and the row view. Copying a Dataset copies pointers,
-// not bins: the plane lives in a shared BinStore, which is what makes a
-// subset(rows=) view cost a row descriptor instead of a matrix, pinned by "a
-// view copies nothing, not even its labels". Anything caching against a
-// Dataset keys on a FitId or LabelsId, never an address. What a row id means
-// never changes across views, so a reordered fit is a rewrite, not a remap.
+// weights, cuts and names. A Dataset holds every row it describes, numbered
+// from zero in its own order, so bins, labels, weights, grad and hess all
+// index by the one row id; fewer rows, or another order, is another Dataset
+// (select). Copying a Dataset copies pointers, not bins: the plane lives in a
+// shared BinStore. Anything caching against a Dataset keys on a FitId or
+// LabelsId, never an address.
 class Dataset
 {
   public:
@@ -83,42 +83,30 @@ class Dataset
     size_t plane_n_rows() const;
     size_t n_features() const;
 
-    // Every row id is a global id into the plane, so grad, hess, labels and
-    // the row-major mirror stay full length whatever the view selects
-    // (invariants: view-narrows-rows-not-plane).
-    RowView const &row_view() const
+    // Always every row in order, and always plane_n_rows().
+    RowView row_view() const
     {
-        return rows_;
+        return RowView::all(store_->n_rows());
     }
 
     size_t view_n_rows() const
     {
-        return rows_.size();
+        return store_->n_rows();
     }
 
-    // The same data, visited through `rows`. Nothing is copied: the plane,
-    // the host columns, the row-major mirror, and the labels, weights and
-    // cuts are all shared with this dataset. That is what makes k folds cost
-    // one dataset rather than k, and "a view copies nothing, not even its
-    // labels" pins it by pointer identity.
-    Dataset with_rows(RowView rows) const;
-
     // The same bins and rows under other labels: `labels` is this dataset's
-    // rows in its own order, view_n_rows x n_targets row-major, at any width.
+    // rows in its own order, plane_n_rows x n_targets row-major, any width.
     // `weights` unset keeps the weights; set, it replaces them, and empty
     // means uniform. The store is shared, so T targets cost one plane, and
     // the result mints a LabelsId and a FitId, so no cache serves it the
-    // labels it replaced. On a view the block is laid over the plane with
-    // zeros on the rows left out, and a row named twice must be given one
-    // value or the call throws std::invalid_argument. Pinned by "Dataset:
-    // other labels share the bin store" and "Dataset: other labels on a view
-    // land on the view's rows".
+    // labels it replaced. Pinned by "Dataset: other labels share the bin
+    // store" and "Dataset: other labels follow a selection's own rows".
     Dataset with_labels(floats_view                labels,
                         std::optional<floats_view> weights = std::nullopt) const;
 
     // The same rows under the features `keep` names, in the order it names
-    // them and renumbered densely from zero. A rewrite, not a view: the result
-    // owns its columns, carries no plane, and spends any row view it was given.
+    // them and renumbered densely from zero. The result owns its columns and
+    // its labels.
     //
     // Dense renumbering is what pays for the rewrite. A device plane reads
     // feature tiles whole, so scattered survivors leave every tile part-dead
@@ -126,15 +114,19 @@ class Dataset
     // 21-36% of the histogram fill at any keep fraction.
     Dataset select_features(std::span<feature_id_t const> keep) const;
 
-    // This dataset's rows, in this dataset's order, gathered into a plane it
-    // owns: a view spent rather than followed. What it buys is contiguity, so
-    // the fill reads a subspan instead of paying a gather per tree, which is
-    // worth it when the same selection is fit repeatedly.
-    Dataset materialize() const;
+    // The rows `rows` names, in the order it names them and renumbered from
+    // zero, under the features `keep` names. Bins, labels and weights are
+    // gathered into a plane the result owns, so it outlives this dataset and
+    // a fit on it is the fit on those rows binned again under these cuts. A
+    // row named twice is two rows. A row id past the last row, or no row at
+    // all, throws std::invalid_argument. Pinned by "Dataset: a fit over
+    // selected rows is the fit over those rows binned again".
+    Dataset select(std::span<row_id_t const>     rows,
+                   std::span<feature_id_t const> keep) const;
 
     // The label block, n_rows x n_targets row-major (target k of row r at
-    // r * n_targets + k), and its width; a view gathers whole rows of it
-    // (pins: "a label block of K targets keeps its width through a view").
+    // r * n_targets + k), and its width; select gathers whole rows of it
+    // (invariants: label-block-rows-by-targets).
     floats_view       labels() const;
     size_t            n_targets() const;
     floats_view       weights() const; // empty if uniform
@@ -149,15 +141,15 @@ class Dataset
         return *store_;
     }
 
-    // Equal exactly when the labels block is shared, so a view skips the
+    // Equal exactly when the labels block is shared, so a copy skips the
     // device re-upload and a different-labels twin cannot inherit one.
     LabelsId labels_identity() const
     {
         return meta_->id;
     }
 
-    // Which labels over which rows: distinct for every factory product and
-    // every view, shared by copies.
+    // Which labels over which rows: distinct for every factory product,
+    // every selection and every relabeling, shared by copies.
     FitId fit_identity() const
     {
         return id_;
@@ -205,10 +197,9 @@ class Dataset
     }
 
   private:
-    // Labels and weights. Fixed at bin time and never mutated, so a row view
-    // shares them the way it shares the store rather than deep-copying: at
-    // 16M rows the labels alone are 64MB, and a fold loop that copied them
-    // per fold would undo what the view is for.
+    // Labels and weights. Fixed at bin time and never mutated, so a copy
+    // shares them the way it shares the store: at 16M rows the labels alone
+    // are 64MB.
     struct Meta
     {
         std::vector<float> labels;
@@ -228,7 +219,6 @@ class Dataset
     std::shared_ptr<BinStore const> store_ =
         std::make_shared<BinStore const>(BinStore::Key{});
     std::shared_ptr<Meta const> meta_ = std::make_shared<Meta const>();
-    RowView                     rows_ = RowView::all(0);
     FitId                       id_{};
 };
 

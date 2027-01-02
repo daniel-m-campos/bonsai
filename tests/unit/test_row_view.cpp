@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <bit>
 #include <cstddef>
@@ -8,7 +7,6 @@
 #include <random>
 #include <span>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +20,7 @@
 #include "bonsai/row_view.hpp"
 #include "bonsai/tree.hpp"
 #include "bonsai/types.hpp"
+#include "test_grower_helpers.hpp"
 
 using namespace bonsai; // NOLINT
 
@@ -38,16 +37,11 @@ std::vector<row_id_t> iota_rows(row_id_t begin, row_id_t end)
 constexpr size_t k_rows     = 400;
 constexpr size_t k_features = 4;
 
-// A deterministic plane, its mappers kept so a materialized copy can be binned
-// against the SAME cuts: identical bin ids are what makes a view and a copy
-// comparable byte for byte.
 struct Plane
 {
-    detail::ColumnBatch batch;
-    BinMappers          mappers;
-    Dataset             ds;
-    std::vector<float>  grad;
-    std::vector<float>  hess;
+    Dataset            ds;
+    std::vector<float> grad;
+    std::vector<float> hess;
 };
 
 Plane make_plane()
@@ -73,30 +67,9 @@ Plane make_plane()
     {
         grad[i] = batch.features[0][i] - 0.5F + (0.25F * batch.features[1][i]);
     }
-    return Plane{.batch   = std::move(batch),
-                 .mappers = std::move(mappers),
-                 .ds      = std::move(ds),
-                 .grad    = std::move(grad),
-                 .hess    = std::vector<float>(k_rows, 1.0F)};
-}
-
-// The same rows binned as their own dataset, under the plane's cuts.
-Dataset materialize(Plane const &plane, std::span<row_id_t const> rows)
-{
-    detail::ColumnBatch sub;
-    sub.feature_names = plane.batch.feature_names;
-    for (size_t j = 0; j < k_features; ++j)
-    {
-        std::vector<float> column;
-        column.reserve(rows.size());
-        for (row_id_t const r : rows)
-        {
-            column.push_back(plane.batch.features[j][r]);
-        }
-        sub.features.push_back(std::move(column));
-    }
-    sub.labels.assign(rows.size(), 0.0F);
-    return Dataset::bin(sub, plane.mappers, {});
+    return Plane{.ds   = std::move(ds),
+                 .grad = std::move(grad),
+                 .hess = std::vector<float>(k_rows, 1.0F)};
 }
 
 std::vector<float> narrow(std::span<float const> values, std::span<row_id_t const> rows)
@@ -134,7 +107,7 @@ TreeConfig fill_config()
                       .min_data_in_leaf = 1};
 }
 
-// One tree over `rows` of `ds`, with the run list the column fill is handed.
+// One tree over the rows `sel` names.
 std::string grown(Dataset const &ds, std::span<float const> grad,
                   std::span<float const> hess, RowSelection const &sel)
 {
@@ -270,142 +243,34 @@ TEST_CASE("runs describe the contiguous forms and nothing else")
     CHECK(RowView::encode(scattered, 100).runs().empty());
 }
 
-TEST_CASE("a view whose rows leave the dataset is refused, not read")
+// A sampler's list leaves most of the plane behind, and the fills gather
+// through it: the tree it grows is the tree its rows grow on their own.
+TEST_CASE("DepthwiseGrower: a row list grows the tree its rows grow on their own",
+          "[grower][rows]")
 {
-    Plane const  plane = make_plane();
-    size_t const n     = k_rows;
-    SECTION("a range reaching past the last row")
-    {
-        std::vector<row_id_t> const rows{
-            static_cast<row_id_t>(n - 2), static_cast<row_id_t>(n - 1),
-            static_cast<row_id_t>(n), static_cast<row_id_t>(n + 1)};
-        RowView const view = RowView::encode(rows, n);
-        CHECK(view.form() == RowView::Form::Range);
-        CHECK_FALSE(view.can_fit(n));
-        CHECK_THROWS_WITH(plane.ds.with_rows(view),
-                          Catch::Matchers::ContainsSubstring("past the last"));
-    }
-    SECTION("a segment run reaching past the last row")
-    {
-        std::vector<row_id_t> rows = iota_rows(0, 3);
-        rows.push_back(static_cast<row_id_t>(n));
-        rows.push_back(static_cast<row_id_t>(n + 1));
-        RowView const view = RowView::encode(rows, n);
-        CHECK(view.form() == RowView::Form::Segments);
-        CHECK_FALSE(view.can_fit(n));
-        CHECK_THROWS_WITH(plane.ds.with_rows(view),
-                          Catch::Matchers::ContainsSubstring("past the last"));
-    }
-    SECTION("a gathered id past the last row")
-    {
-        std::vector<row_id_t> const rows{0, static_cast<row_id_t>(n + 5), 2, 1};
-        RowView const               view = RowView::encode(rows, n);
-        CHECK(view.form() == RowView::Form::Gather);
-        CHECK_THROWS_AS(plane.ds.with_rows(view), std::invalid_argument);
-    }
-    SECTION("a descriptor built against another dataset's row count")
-    {
-        RowView const view = RowView::encode(iota_rows(0, 10), n + 7);
-        CHECK(view.can_fit(n));
-        CHECK_THROWS_WITH(plane.ds.with_rows(view),
-                          Catch::Matchers::ContainsSubstring("and this dataset holds"));
-    }
-}
-
-TEST_CASE("a range view fills from subspans and grows the same tree")
-{
-    Plane const                 plane = make_plane();
-    std::vector<row_id_t> const rows  = iota_rows(37, 337);
-    Dataset const view = plane.ds.with_rows(RowView::encode(rows, k_rows));
-    REQUIRE(view.row_view().form() == RowView::Form::Range);
-
-    std::string const ranged =
-        grown(view, plane.grad, plane.hess,
-              {rows, {.identity = false, .runs = view.row_view().runs()}});
-    std::string const gathered =
-        grown(view, plane.grad, plane.hess, {rows, {.identity = false, .runs = {}}});
-    CHECK(ranged == gathered);
-
-    Dataset const            copy = materialize(plane, rows);
-    std::vector<float> const g    = narrow(plane.grad, rows);
-    std::vector<float> const h    = narrow(plane.hess, rows);
-    std::string const        copied =
-        grown(copy, g, h,
-              {iota_rows(0, static_cast<row_id_t>(rows.size())), {.identity = true}});
-    CHECK(ranged == copied);
-}
-
-TEST_CASE("a segmented view fills run by run and grows the same tree")
-{
-    Plane const           plane = make_plane();
-    std::vector<row_id_t> rows  = iota_rows(11, 120);
-    for (row_id_t const r : iota_rows(150, 260))
-    {
-        rows.push_back(r);
-    }
-    for (row_id_t const r : iota_rows(300, 390))
-    {
-        rows.push_back(r);
-    }
-    Dataset const view = plane.ds.with_rows(RowView::encode(rows, k_rows));
-    REQUIRE(view.row_view().form() == RowView::Form::Segments);
-    REQUIRE(view.row_view().runs().size() == 3);
-
-    std::string const ranged =
-        grown(view, plane.grad, plane.hess,
-              {rows, {.identity = false, .runs = view.row_view().runs()}});
-    std::string const gathered =
-        grown(view, plane.grad, plane.hess, {rows, {.identity = false, .runs = {}}});
-    CHECK(ranged == gathered);
-
-    Dataset const            copy = materialize(plane, rows);
-    std::vector<float> const g    = narrow(plane.grad, rows);
-    std::vector<float> const h    = narrow(plane.hess, rows);
-    std::string const        copied =
-        grown(copy, g, h,
-              {iota_rows(0, static_cast<row_id_t>(rows.size())), {.identity = true}});
-    CHECK(ranged == copied);
-}
-
-TEST_CASE("a unit hessian takes the same subspan arms")
-{
-    Plane const                 plane = make_plane();
-    std::vector<row_id_t> const rows  = iota_rows(64, 320);
-    Dataset const     view = plane.ds.with_rows(RowView::encode(rows, k_rows));
-    std::string const ranged =
-        grown(view, plane.grad, {},
-              {rows, {.identity = false, .runs = view.row_view().runs()}});
-    CHECK(ranged ==
-          grown(view, plane.grad, {}, {rows, {.identity = false, .runs = {}}}));
-}
-
-TEST_CASE("a view of many short runs grows the same tree as a gather")
-{
-    // Runs shorter than the fill's prefetch distance are not worth subspans,
-    // so this view gathers; the answer must not depend on which arm ran.
     Plane const           plane = make_plane();
     std::vector<row_id_t> rows;
-    for (row_id_t start = 0; start < static_cast<row_id_t>(k_rows); start += 8)
+    SECTION("one contiguous block")
     {
-        for (row_id_t r = start; r < start + 3; ++r)
+        rows = iota_rows(37, 337);
+    }
+    SECTION("many short blocks")
+    {
+        for (row_id_t start = 0; start < static_cast<row_id_t>(k_rows); start += 8)
         {
-            rows.push_back(r);
+            for (row_id_t r = start; r < start + 3; ++r)
+            {
+                rows.push_back(r);
+            }
         }
     }
-    Dataset const view = plane.ds.with_rows(RowView::encode(rows, k_rows));
-    REQUIRE(view.row_view().form() == RowView::Form::Segments);
-    REQUIRE(view.row_view().runs().size() == 50);
 
-    std::string const ranged =
-        grown(view, plane.grad, plane.hess,
-              {rows, {.identity = false, .runs = view.row_view().runs()}});
-    CHECK(ranged ==
-          grown(view, plane.grad, plane.hess, {rows, {.identity = false, .runs = {}}}));
-
-    Dataset const            copy = materialize(plane, rows);
-    std::vector<float> const g    = narrow(plane.grad, rows);
-    std::vector<float> const h    = narrow(plane.hess, rows);
-    CHECK(ranged == grown(copy, g, h,
-                          {iota_rows(0, static_cast<row_id_t>(rows.size())),
-                           {.identity = true}}));
+    Dataset const               copy = test::select_rows(plane.ds, rows);
+    std::vector<float> const    g    = narrow(plane.grad, rows);
+    std::vector<float> const    h    = narrow(plane.hess, rows);
+    std::vector<row_id_t> const ids  = iota_rows(0, static_cast<row_id_t>(rows.size()));
+    RowSelection const          every_row{ids, {.identity = true}};
+    CHECK(grown(plane.ds, plane.grad, plane.hess, rows) ==
+          grown(copy, g, h, every_row));
+    CHECK(grown(plane.ds, plane.grad, {}, rows) == grown(copy, g, {}, every_row));
 }
