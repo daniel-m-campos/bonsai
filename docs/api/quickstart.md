@@ -84,6 +84,16 @@ ds_c = ds.with_labels(y_c, weight=w_c)
 m_b = bonsai.train(params, ds_b, eval_set=valid.with_labels(yv_b))
 ```
 
+Cross-validation folds, rolling windows and smaller feature sets come from the same bin pass. `subset` copies the rows and columns it keeps out of the binned matrix into a `Dataset` of their own, on the GPU when the parent is there:
+
+```python
+fold = ds.subset(rows=train_rows)  # a slice, a boolean mask, or row positions
+held = ds.subset(rows=valid_rows)
+m = bonsai.train(params, fold, eval_set=held)
+```
+
+Each subset holds its own memory until you drop it. [Chapter 17](../guide/17-reusing-a-dataset.md) has the recipes and what each one costs.
+
 `bonsai.Dataset(X, y, device="cuda")` bins the matrix on the GPU and keeps it in GPU memory, so later fits do not upload it again. You can pass a CUDA array from cupy, torch, jax, or any library that supports DLPack (a shared format for exchanging GPU arrays) wherever `X` is expected, and bonsai bins it on the GPU without copying it to the host. Every `Model` method that takes `X` (`predict`, `predict_proba`, `staged_predict`, `predict_leaf`, `pred_contribs`) takes a `Dataset` too. What each of those accepts and refuses is on [the reference](reference.md#bonsai.Dataset).
 
 ## The CLI

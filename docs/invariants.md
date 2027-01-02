@@ -150,7 +150,7 @@ Model shrinkage scales the scores the device holds with one kernel whose arithme
 
 Rows selected from a device plane, repeated or not and in any order, fit as the Dataset that binning those rows again gives, byte for byte: bins, labels and weights all follow the selection, and the fixed-point scale of a tree follows the rows it is fitting and never the rows left out.
 
-- enforced by: [`test_a_device_view_fits_as_a_second_bin_of_its_rows`](../python/tests/test_dataset_views.py)
+- enforced by: [`test_a_device_subset_fits_as_a_second_bin_of_its_rows`](../python/tests/test_dataset_views.py)
 
 ### device-weighted-renewal-selects-as-host
 
