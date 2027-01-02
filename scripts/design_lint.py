@@ -109,7 +109,8 @@ CLOSERS: Final = frozenset({")", "]", "}"})
 BELOW_SEAM: Final = frozenset({"cuda", "metal", "registry"})
 HARDWARE_WORDS: Final = re.compile(r"\b(?:cuda\w*|warp\w*|pinned|occupancy|nvml\w*)\b", re.I)
 TYPE_DECLARATION: Final = re.compile(
-    r"\b(?:class|struct|enum(?: class)?|using)\s+([A-Za-z_]\w*)\b(?!::)"
+    r"\b(?:class|struct|enum(?: class)?|using)\s+"
+    r"(?:alignas\([^)]*\)\s*)?([A-Za-z_]\w*)\b(?!::)"
 )
 FUNCTION_DECLARATION: Final = re.compile(r"^\s*((?:[\w:<>,\*&]+\s+)+)([a-z_]\w*)\s*\(")
 NOT_A_NAME: Final = KEYWORDS | {"decltype", "requires", "noexcept", "alignof", "static_assert"}

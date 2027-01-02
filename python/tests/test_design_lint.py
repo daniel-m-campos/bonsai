@@ -117,3 +117,11 @@ def test_clone_windows_read_a_python_call_the_same_however_it_wraps(tmp_path):
     reading = design_lint._clone_windows(files, root, blind_to_identifiers=False)
     assert reading.value == 2
     assert reading.top_sites == [("python/bonsai/b.py", 2)]
+
+
+def test_an_aligned_type_is_read_by_its_own_name():
+    """``alignas`` sits between ``struct`` and the name it aligns, so the
+    vocabulary counts the type and never the specifier."""
+    assert design_lint._declared_name("struct alignas(64) SplitInput") == "SplitInput"
+    assert design_lint._declared_name("struct alignas(k_line_bytes) Node") == "Node"
+    assert design_lint._declared_name("struct SplitInput") == "SplitInput"
