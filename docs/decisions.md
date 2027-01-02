@@ -3840,7 +3840,7 @@ With the rule adopted, the Jetson's `[cuda]` suite reads 127 passed and 1 skippe
 
 ## 194. A Dataset owns the binned rows it names, so a subset of rows is a copy (adopted)
 
-**Decision.** `Dataset.subset(rows=...)` gathers the rows and columns it keeps into a Dataset of their own, on the device when the parent is there. It returned a row view: a row list over the parent's bins. In the core `Dataset::select` replaces `with_rows` and `materialize`, and the host code that followed a row list is deleted: the run-by-run column fill, the view forms of renewal, evaluation, SHAP, prediction and base score, and the samplers' rule for a candidate named twice. `.base` stays and is always `None`. `with_labels` is the one call that shares bins. <!-- lead: one sentence for the result of deleting the device row list -->
+**Decision.** `Dataset.subset(rows=...)` gathers the rows and columns it keeps into a Dataset of their own, on the device when the parent is there. It returned a row view: a row list over the parent's bins. In the core `Dataset::select` replaces `with_rows` and `materialize`, and the host code that followed a row list is deleted: the run-by-run column fill, the view forms of renewal, evaluation, SHAP, prediction and base score, and the samplers' rule for a candidate named twice. `.base` stays and is always `None`. `with_labels` is the one call that shares bins. On the device the row lists of a fit, an evaluation set, prediction and SHAP are deleted too, and then `RowView` itself; the rows a sampler draws per tree are another list and stay.
 
 **Why.** One contract holds on both planes: a subset fits as the Dataset of its rows, `Dataset(X[rows], y[rows], reference=parent)`, in the same time and with the same bytes. The view met it in part. Its bytes were the copy's on the device after decision 191, outside `mvs` and `goss` over a repeated row, and above one thread on the host they could differ in the last bit. Its time was near the copy's on the host for a contiguous window and far from it for scattered rows, and on a device the row list went to the card for every tree. The field report that raised it (2.15.1, real data of 5.2 million rows by 512 float32 columns at 128 bins, three `with_labels` fits a window, an RTX PRO 6000 Blackwell with a Xeon 6521P) read 42 to 45 s a rolling window on views against 35 to 38 s on a new `reference=` Dataset per window, and a peak of 14.1 GB of device memory against 12.9 GB. Those are the requester's readings and were not repeated here. An L40S at 5.2M x 2,160 with windows of 4.16M rows and 880 rounds read 87.1 s a fit on a view against 86.3 s, inside the drift of a process: the cost is per tree, so it shows where trees are short.
 
@@ -3854,7 +3854,23 @@ With the rule adopted, the Jetson's `[cuda]` suite reads 127 passed and 1 skippe
 | `reference=` a host Dataset | 0.238, 0.239 | 7.187, 7.055 |
 | its own cuts | 0.410, 0.411 | not timed |
 
-In live buffers the parent reads 244.1 MiB, the parent and the subset 439.5, and 244.1 again once the subset is deleted. A subset alone, its parent deleted, reads 195.3. With a live model fit on the subset the process reads 598.1, and still does when the subset is deleted; deleting the model returns it to 244.1. These readings, and the 192 pairs, were taken before the device row list was deleted and before the node was aligned (below).
+In live buffers the parent reads 244.1 MiB, the parent and the subset 439.5, and 244.1 again once the subset is deleted. A subset alone, its parent deleted, reads 195.3. With a live model fit on the subset the process reads 598.1, and still does when the subset is deleted; deleting the model returns it to 244.1. These times and memory readings were taken before the device row lists were deleted and before the node was aligned (below). The 192 pairs were read again after both, and all are equal.
+
+**Measured: deleting the device row lists.** The same Jetson, before and after, 1,200,000 x 48 at depth 6, `cuda_depthwise`, five pairs of processes in alternating order, min over all:
+
+| case | before | after | delta |
+|---|--:|--:|--:|
+| fit, `mse` | 1.1208 | 1.1263 | +0.49% |
+| fit, `mse`, weighted | 1.5019 | 1.5009 | -0.07% |
+| fit, `mse`, with an evaluation set | 1.1973 | 1.1974 | +0.01% |
+| fit, `mae` | 1.2287 | 1.2245 | -0.34% |
+| fit, `mae`, weighted | 1.6952 | 1.7158 | +1.22% |
+| fit, `huber` | 1.3001 | 1.2896 | -0.81% |
+| fit, `huber`, weighted | 1.8068 | 1.8067 | -0.01% |
+| predict, 1,200,000 rows, 200 trees | 0.1159 | 0.1173 | +1.17% |
+| `pred_contribs`, 100,000 rows | 2.6081 | 2.5736 | -1.32% |
+
+In every fit the pairs fall on both sides of zero, and weighted `mae` reads +0.18% at the median. Prediction read longer in five of five pairs, by 0.5 to 1.4%, though its kernel is shorter; the cause is not known, and a discrete card is to be read for it. <!-- lead: result of the discrete-card predict screen --> Contributions read shorter in five of five. The three device model hashes hold. Of 87 kernels 69 compile to the same instructions, one is gone and 17 lose at least one load; two of the 16-bit SHAP kernels came out longer (1,300 to 1,320 and 645 to 657 instructions) and were not timed. The host's `grower.cpp` and `split.cpp` compile to byte-identical objects on x86-64 and arm64, and no struct they share changes size.
 
 **Measured: a host subset.** One rented pod, an EPYC 9575F with 32 dedicated vCPUs, main at c669dc03 against the branch. A 2,097,152 x 128 float32 parent, 80% of its rows as a window or shuffled, 100 rounds at depth 8 on 12 threads, processes in the order main, branch, branch, main, min of four fits a cell. The second sitting ran the branch at 0350cc4f with the host's load average at 320 to 550; the first ran it at b2112d10, before the node was aligned.
 
@@ -3896,6 +3912,6 @@ At 16,384 x 16,384, min of four, the same module reads 24.96 to 24.93 s depthwis
 
 **Rejected.** Keeping the view and documenting its cost: the cost depends on the plane, the shape of the row list and the length of a tree, so the document would be a table where the contract is one sentence, and every consumer of a Dataset keeps a second path. Removing `subset(rows=...)`: `reference=` covers it only for a caller who still holds the raw rows, and takes longer to make. A device form for contiguous windows that reads the parent in place: built and measured before this entry, then declined, since it did not beat a new Dataset per window and added a third kind of row list to the device.
 
-**Not covered.** No discrete GPU timed the copy. The pod timed one x86 host, at 12 threads.
+**Not covered.** No discrete GPU timed the copy. The deletion of the device row lists was timed on `cuda_depthwise` at 8-bit bins only. The pod timed one x86 host, at 12 threads.
 
 **Reopener.** A measured workload in which making the copies takes longer than the fits on them. Device memory as the limit for a study that keeps many fold models alive, each of which holds its fold's bins.
