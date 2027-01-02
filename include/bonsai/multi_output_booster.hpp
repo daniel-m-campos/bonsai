@@ -106,7 +106,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
             {
                 detail::renew_round(objective_, tree, leaf_ids, leaf_bounds,
                                     leaf_values, targets_[k], column_, train.weights(),
-                                    train.row_view(), monotone_constraints_);
+                                    monotone_constraints_);
             }
             this->advance_output(k, n, leaf_values);
             this->push_tree(std::move(tree));
@@ -141,7 +141,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
     void predict_at_binned(Dataset const &bins, floats_out y_hat,
                            size_t n_rounds) const override
     {
-        assert(y_hat.size() == bins.view_n_rows() * n_outputs());
+        assert(y_hat.size() == bins.plane_n_rows() * n_outputs());
         std::ranges::copy(this->raw_scores_binned(bins, n_rounds), y_hat.begin());
     }
 
@@ -165,7 +165,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
     bool accumulate_last_round_resident(Dataset const &bins, floats_out scores,
                                         std::optional<float> &loss) override
     {
-        assert(scores.size() == bins.view_n_rows() * n_outputs());
+        assert(scores.size() == bins.plane_n_rows() * n_outputs());
         auto const   by_round = this->round_trees();
         size_t const last     = by_round.extent(0) - 1;
         float const  lr       = this->round_rate(n_iters());
@@ -197,7 +197,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
         if constexpr (has_device_objective<Obj> && resident_sampler<Sa>)
         {
             bool const open =
-                this->resident_rows_open(train) &&
+                this->resident_rows_open() &&
                 resident_round_open(this->config().dart_drop_rate,
                                     reproject_monotone_on_host<tree_type>(
                                         has_renew_leaf, monotone_constraints_));
@@ -252,7 +252,7 @@ class MultiOutputBooster final : public MultiOutputEnsemble<Gr, Sa>
         std::vector<float> init(n_outputs());
         for (size_t k = 0; k < n_outputs(); ++k)
         {
-            init[k] = detail::init_score_over(objective_, targets_[k], train);
+            init[k] = detail::init_score_over(objective_, targets_[k], train.weights());
         }
         this->set_init_scores(std::move(init));
     }

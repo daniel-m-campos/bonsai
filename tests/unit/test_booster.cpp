@@ -24,7 +24,6 @@
 #include "bonsai/objective.hpp"
 #include "bonsai/parallel.hpp"
 #include "bonsai/registry/typelists.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/sampler.hpp"
 #include "bonsai/types.hpp"
 #include "test_booster_helpers.hpp"
@@ -824,7 +823,6 @@ TEMPLATE_TEST_CASE("Booster: leaf renewal is the same at any thread count",
     bool const        weighted = GENERATE(false, true);
     RenewalRows const rows     = renewal_rows(n_rows);
     TestType const    objective{};
-    RowView const     view  = RowView::all(n_rows);
     auto const        renew = [&](uint32_t threads)
     {
         parallel::set_n_threads(threads);
@@ -836,14 +834,13 @@ TEMPLATE_TEST_CASE("Booster: leaf renewal is the same at any thread count",
                                  row_values,
                                  detail::WeightedResiduals{.labels  = rows.labels,
                                                            .scores  = rows.scores,
-                                                           .weights = rows.weights},
-                                 view);
+                                                           .weights = rows.weights});
         }
         else
         {
             detail::renew_leaves(
                 objective, table, rows.leaf_ids, rows.bounds, row_values,
-                detail::Residuals{.labels = rows.labels, .scores = rows.scores}, view);
+                detail::Residuals{.labels = rows.labels, .scores = rows.scores});
         }
         parallel::set_n_threads(0);
         return std::pair{table.values, row_values};
@@ -867,31 +864,21 @@ TEMPLATE_TEST_CASE("Booster: leaf renewal is the same at any thread count",
 }
 
 // The quantile often survives a reordering that moves a sum, so the gather
-// is held to row order directly: on eight threads every leaf's residuals
-// arrive in the order the row list names them, for every row in order and
-// for a list that repeats rows and runs backwards.
+// is held to row order directly, on eight threads.
 TEST_CASE("Booster: a shared gather keeps each leaf's residuals in row order",
           "[booster][renewal]")
 {
-    constexpr size_t      n_rows = 40'000;
-    RenewalRows const     rows   = renewal_rows(n_rows);
-    std::vector<row_id_t> list   = every_row(n_rows);
-    SECTION("every row in order") {}
-    SECTION("a list that repeats rows and runs backwards")
-    {
-        list.insert(list.end(), list.begin(), list.begin() + 9'000);
-        std::ranges::reverse(list);
-    }
-    RowView const  view = RowView::encode(list, n_rows);
-    RowIndex const index{view};
-    auto const     plain = detail::gather_residuals(
+    constexpr size_t            n_rows = 40'000;
+    RenewalRows const           rows   = renewal_rows(n_rows);
+    std::vector<row_id_t> const list   = every_row(n_rows);
+    auto const                  plain  = detail::gather_residuals(
         renewal_leaves, rows.leaf_ids,
-        detail::Residuals{.labels = rows.labels, .scores = rows.scores}, index, 8);
+        detail::Residuals{.labels = rows.labels, .scores = rows.scores}, 8);
     auto const paired = detail::gather_residuals(
         renewal_leaves, rows.leaf_ids,
         detail::WeightedResiduals{
             .labels = rows.labels, .scores = rows.scores, .weights = rows.weights},
-        index, 8);
+        8);
     auto const same_pair = [](WeightedValue const &a, WeightedValue const &b)
     { return a.value == b.value && a.weight == b.weight; };
     for (node_id_t leaf = 0; leaf < renewal_leaves; ++leaf)
@@ -908,10 +895,8 @@ TEST_CASE("Booster: a renewal takes its occupied leaves largest first",
     std::vector<node_id_t> const leaf_ids = {2, 0, 3, 2, 3, 2};
     std::vector<float> const     labels(leaf_ids.size(), 1.0F);
     std::vector<float> const     scores(leaf_ids.size(), 0.0F);
-    RowView const  view = RowView::encode(every_row(leaf_ids.size()), leaf_ids.size());
-    RowIndex const index{view};
-    auto const     residuals = detail::gather_residuals(
-        4, leaf_ids, detail::Residuals{.labels = labels, .scores = scores}, index, 1);
+    auto const                   residuals = detail::gather_residuals(
+        4, leaf_ids, detail::Residuals{.labels = labels, .scores = scores}, 1);
     CHECK(residuals.leaves_with_residuals_largest_first() ==
           std::vector<size_t>{2, 3, 0});
 }

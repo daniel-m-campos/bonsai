@@ -834,7 +834,7 @@ class Dataset
     {
         loaded_->mappers = gathered.mappers();
         bonsai::cli::FeatureBuffer unread;
-        unread.n_rows     = gathered.view_n_rows();
+        unread.n_rows     = gathered.plane_n_rows();
         unread.n_features = gathered.n_features();
         loaded_->train    = bonsai::cli::LabeledData{
                .dataset  = std::move(gathered),
@@ -922,7 +922,7 @@ class Dataset
 
     size_t n_rows() const
     {
-        return bins().view_n_rows();
+        return bins().plane_n_rows();
     }
     size_t n_targets() const
     {
@@ -1441,7 +1441,6 @@ class Model
         std::shared_ptr<bonsai::IngestPlane const> plane;
         size_t                                     n_rows;
         size_t                                     n_features;
-        std::vector<bonsai::row_id_t>              rows;
     };
 
     std::optional<DeviceReady> device_ready(Dataset const &ds) const
@@ -1452,10 +1451,7 @@ class Model
         {
             return std::nullopt;
         }
-        auto const &view = bins.row_view();
-        return DeviceReady{plane, bins.plane_n_rows(), bins.n_features(),
-                           view.is_identity() ? std::vector<bonsai::row_id_t>{}
-                                              : view.materialize()};
+        return DeviceReady{plane, bins.plane_n_rows(), bins.n_features()};
     }
 
     template <typename Scalar, typename Walk>
@@ -1466,17 +1462,17 @@ class Model
         {
             return walk(0, out);
         }
-        size_t const positions = ready.rows.empty() ? ready.n_rows : ready.rows.size();
-        std::vector<Scalar> column(positions * cells);
-        auto const          block = std::mdspan(out.data(), positions, width, cells);
-        auto const          col   = std::mdspan(column.data(), positions, cells);
+        size_t const        n = ready.n_rows;
+        std::vector<Scalar> column(n * cells);
+        auto const          block = std::mdspan(out.data(), n, width, cells);
+        auto const          col   = std::mdspan(column.data(), n, cells);
         for (size_t k = 0; k < width; ++k)
         {
             if (!walk(k, std::span<Scalar>{column}))
             {
                 return false;
             }
-            for (size_t i = 0; i < positions; ++i)
+            for (size_t i = 0; i < n; ++i)
             {
                 for (size_t c = 0; c < cells; ++c)
                 {
@@ -1502,7 +1498,7 @@ class Model
                 auto const plan =
                     plan_cache_->predict(booster_->device_plan_input(k), k, mappers_);
                 return plan && bonsai::cuda_predict(*plan, *ready->plane, ready->n_rows,
-                                                    ready->n_features, ready->rows,
+                                                    ready->n_features, {},
                                                     num_iteration, column);
             });
     }
@@ -1520,9 +1516,9 @@ class Model
             {
                 auto const plan =
                     plan_cache_->shap(booster_->device_plan_input(k), k, mappers_);
-                return plan && bonsai::cuda_pred_contribs(
-                                   *plan, *ready->plane, ready->n_rows,
-                                   ready->n_features, ready->rows, column);
+                return plan &&
+                       bonsai::cuda_pred_contribs(*plan, *ready->plane, ready->n_rows,
+                                                  ready->n_features, {}, column);
             });
     }
 

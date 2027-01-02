@@ -336,15 +336,14 @@ TEST_CASE("GossSampler: same seed → same selection and scaling",
     CHECK(a.second == b.second);
 }
 
-// The candidate list is the row universe a fit may draw from, which for a
-// Dataset view is the view's rows. A sampler emits ids out of that list, never
-// positions into it: grad, hess and the bins stay globally indexed.
+// The candidate list is the row universe a sampler may draw from. It emits ids
+// out of that list, never positions into it: grad and hess index by row id.
 
 TEST_CASE("AllRowsSampler: copies the candidate list verbatim",
           "[sampler][all_rows][candidates]")
 {
     AllRowsSampler              s{Config{}};
-    std::vector<row_id_t> const candidates{7, 3, 3, 900, 42};
+    std::vector<row_id_t> const candidates{7, 3, 5, 900, 42};
     std::vector<row_id_t>       out(candidates.size());
     std::mt19937                rng(0);
     size_t const                n = s.sample({}, {}, rng, 0, candidates, out);
@@ -455,56 +454,6 @@ TEST_CASE("GossSampler: ranks and amplifies the candidate rows",
         {
             CHECK(grad[r] == 100.0F);
             CHECK(hess[r] == 1.0F);
-        }
-    }
-}
-
-TEST_CASE("GossSampler: a repeated candidate weighs like its materialized copies",
-          "[sampler][goss][candidates]")
-{
-    Config cfg{};
-    cfg.sampler.top_rate   = 0.2F;
-    cfg.sampler.other_rate = 0.5F;
-    GossSampler s{cfg};
-
-    std::vector<row_id_t> const candidates{0, 0, 0, 1, 1, 1, 2, 2, 3, 3};
-    std::vector<float> const    row_grad{5.0F, -0.5F, 0.3F, -0.2F};
-    auto const                  kept_mass = [&](std::vector<float> const    &grad,
-                               std::vector<row_id_t> const &out, bool by_position)
-    {
-        std::vector<double> mass(row_grad.size(), 0.0);
-        for (row_id_t const id : out)
-        {
-            row_id_t const r = by_position ? candidates[id] : id;
-            mass[r] += grad[id];
-        }
-        return mass;
-    };
-
-    for (unsigned seed = 0; seed < 32; ++seed)
-    {
-        std::vector<float>    view_grad = row_grad;
-        std::vector<float>    view_hess(row_grad.size(), 1.0F);
-        std::vector<row_id_t> view_out(candidates.size());
-        std::mt19937          view_rng(seed);
-        view_out.resize(
-            s.sample(view_grad, view_hess, view_rng, 0, candidates, view_out));
-
-        std::vector<float> copy_grad(candidates.size());
-        std::ranges::transform(candidates, copy_grad.begin(),
-                               [&](row_id_t r) { return row_grad[r]; });
-        std::vector<float>    copy_hess(candidates.size(), 1.0F);
-        std::vector<row_id_t> copy_out(candidates.size());
-        std::mt19937          copy_rng(seed);
-        copy_out.resize(s.sample(copy_grad, copy_hess, copy_rng, 0,
-                                 identity(candidates.size()), copy_out));
-
-        REQUIRE(view_out.size() == copy_out.size());
-        auto const view_mass = kept_mass(view_grad, view_out, false);
-        auto const copy_mass = kept_mass(copy_grad, copy_out, true);
-        for (size_t r = 0; r < row_grad.size(); ++r)
-        {
-            CHECK_THAT(view_mass[r], Catch::Matchers::WithinRel(copy_mass[r], 1e-6));
         }
     }
 }
@@ -777,102 +726,6 @@ TEST_CASE("MvsSampler: draws out of the candidates and leaves other rows alone",
     }
 }
 
-TEST_CASE("MvsSampler: a repeated candidate weighs like its materialized copies",
-          "[sampler][mvs][candidates]")
-{
-    std::vector<row_id_t> const candidates{0, 0, 0, 1, 1, 1, 2, 2, 3, 3};
-    std::vector<float> const    row_grad{5.0F, -0.5F, 0.3F, -0.2F};
-    MvsSampler const            s{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)};
-    auto const kept_mass = [&](MvsSample const &sample, bool by_position)
-    {
-        std::vector<double> mass(row_grad.size(), 0.0);
-        for (row_id_t const id : sample.rows)
-        {
-            mass[by_position ? candidates[id] : id] += sample.grad[id];
-        }
-        return mass;
-    };
-    std::vector<float> copy_grad(candidates.size());
-    std::ranges::transform(candidates, copy_grad.begin(),
-                           [&](row_id_t r) { return row_grad[r]; });
-
-    for (size_t round = 0; round < 32; ++round)
-    {
-        MvsSample const view = mvs_sampled(s, round, candidates, row_grad,
-                                           std::vector<float>(row_grad.size(), 1.0F));
-        MvsSample const copy =
-            mvs_sampled(s, round, identity(candidates.size()), copy_grad,
-                        std::vector<float>(candidates.size(), 1.0F));
-
-        REQUIRE(view.rows.size() == copy.rows.size());
-        auto const view_mass = kept_mass(view, false);
-        auto const copy_mass = kept_mass(copy, true);
-        for (size_t r = 0; r < row_grad.size(); ++r)
-        {
-            CHECK_THAT(view_mass[r], Catch::Matchers::WithinRel(copy_mass[r], 1e-6));
-        }
-    }
-}
-
-// A view's list in any order, with rows repeated: a kept row is scaled once,
-// by the mean weight of its kept copies, and the thread count changes no bit.
-// The weights come from the materialized copy, where a unit hessian leaves
-// each kept position holding its own.
-TEST_CASE(
-    "MvsSampler: repeated candidates in any order weigh alike on any thread count",
-    "[sampler][mvs][candidates]")
-{
-    constexpr size_t      k_rows  = 50000;
-    constexpr size_t      k_round = 3;
-    std::mt19937          gen(29);
-    std::vector<row_id_t> candidates(60000);
-    std::ranges::generate(candidates,
-                          [&] { return static_cast<row_id_t>(gen() % k_rows); });
-    std::vector<float> row_grad(k_rows);
-    std::ranges::generate(
-        row_grad,
-        [&] { return (static_cast<float>(gen() % 2001) - 1000.0F) / 100.0F; });
-    std::vector<float> const row_hess(k_rows, 1.0F);
-    std::vector<float>       copy_grad(candidates.size());
-    std::ranges::transform(candidates, copy_grad.begin(),
-                           [&](row_id_t r) { return row_grad[r]; });
-    MvsSampler const s{mvs_cfg(0.5F, MvsSampler::k_reg_from_gradients)};
-
-    parallel::set_n_threads(1);
-    MvsSample const serial = mvs_sampled(s, k_round, candidates, row_grad, row_hess);
-    parallel::set_n_threads(4);
-    MvsSample const threaded = mvs_sampled(s, k_round, candidates, row_grad, row_hess);
-    MvsSample const copy =
-        mvs_sampled(s, k_round, identity(candidates.size()), copy_grad,
-                    std::vector<float>(candidates.size(), 1.0F));
-    parallel::set_n_threads(0);
-
-    REQUIRE(threaded.rows == serial.rows);
-    REQUIRE(threaded.grad == serial.grad);
-    REQUIRE(threaded.hess == serial.hess);
-
-    std::vector<double>   weight_sum(k_rows, 0.0);
-    std::vector<uint32_t> kept_copies(k_rows, 0);
-    for (row_id_t const position : copy.rows)
-    {
-        weight_sum[candidates[position]] += copy.hess[position];
-        ++kept_copies[candidates[position]];
-    }
-    size_t n_off = 0;
-    for (size_t r = 0; r < k_rows; ++r)
-    {
-        double const expected =
-            kept_copies[r] == 0 ? 1.0 : weight_sum[r] / kept_copies[r];
-        bool const hess_holds = std::abs(serial.hess[r] - expected) <= 1e-5 * expected;
-        bool const grad_holds = std::abs(serial.grad[r] - (row_grad[r] * expected)) <=
-                                1e-5 * std::abs(row_grad[r] * expected);
-        n_off += hess_holds && grad_holds ? 0U : 1U;
-    }
-    REQUIRE(n_off == 0);
-    REQUIRE(std::ranges::count_if(kept_copies, [](uint32_t n) { return n > 1; }) >
-            1000);
-}
-
 TEST_CASE("MvsSampler: a round's draw carries the seed, the round and the knobs",
           "[sampler][mvs]")
 {
@@ -901,23 +754,22 @@ TEST_CASE("MvsSampler: an invalid subsample or mvs_reg throws ConfigError",
 // Getting either wrong for a new sampler is silent: the fit still runs and
 // the model is simply different, so pin them here rather than trusting the
 // five call sites to be edited together.
-static_assert(sampler_traits<AllRowsSampler>::copies_view_verbatim,
-              "AllRowsSampler emits the view unchanged; the fast descriptor "
-              "paths read the view directly and depend on it");
+static_assert(sampler_traits<AllRowsSampler>::keeps_every_row,
+              "AllRowsSampler emits the candidates unchanged, which is what "
+              "lets a fit skip the per-tree refill");
 static_assert(!sampler_traits<AllRowsSampler>::reads_gradients);
-static_assert(!sampler_traits<BernoulliSampler>::copies_view_verbatim,
-              "a Bernoulli draw is a subset, so the view's runs do not "
-              "describe the row list it emits");
+static_assert(!sampler_traits<BernoulliSampler>::keeps_every_row,
+              "a Bernoulli draw is a subset, so its list is its own");
 static_assert(!sampler_traits<BernoulliSampler>::reads_gradients,
               "the draw is gradient-blind, which is what lets a resident "
               "objective keep grad/hess on the device under sampling");
 static_assert(sampler_traits<GossSampler>::reads_gradients,
               "GOSS ranks by |grad|, so the host must have them");
-static_assert(!sampler_traits<GossSampler>::copies_view_verbatim);
+static_assert(!sampler_traits<GossSampler>::keeps_every_row);
 static_assert(RowDrawSampler<BernoulliSampler>);
 static_assert(sampler_traits<MvsSampler>::reads_gradients,
               "MVS scores a row by its gradient, so the host must have them");
-static_assert(!sampler_traits<MvsSampler>::copies_view_verbatim);
+static_assert(!sampler_traits<MvsSampler>::keeps_every_row);
 static_assert(DrawSampler<MvsSampler, MvsDraw>);
 static_assert(resident_sampler<AllRowsSampler> && resident_sampler<BernoulliSampler> &&
                   resident_sampler<MvsSampler> && !resident_sampler<GossSampler>,

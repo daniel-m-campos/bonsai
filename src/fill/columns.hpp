@@ -3,7 +3,6 @@
 #include "bonsai/dataset.hpp"
 #include "bonsai/histogram.hpp"
 #include "bonsai/parallel.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/split.hpp"
 #include "bonsai/types.hpp"
 #include "fill/ordered.hpp"
@@ -73,78 +72,10 @@ inline void fill_column(Dataset const &ds, feature_id_t fid, Histogram &h,
                   });
 }
 
-inline void fill_column_runs(Dataset const &ds, feature_id_t fid, Histogram &h,
-                             row_run_view runs, GhView const &gh)
-{
-    std::span<float const> const og = gh.g;
-    std::span<float const> const oh = gh.h;
-    ds.visit_bins(fid,
-                  [&](auto bins)
-                  {
-                      auto fill = [&](auto hess_of)
-                      {
-                          size_t k = 0;
-                          for (RowRun const &run : runs)
-                          {
-                              auto const seg = bins.subspan(
-                                  static_cast<size_t>(run.start), run.size());
-                              for (size_t j = 0; j < seg.size(); ++j, ++k)
-                              {
-                                  h.add(seg[j], og[k], hess_of(k));
-                              }
-                          }
-                      };
-                      with_hess(oh, fill);
-                  });
-}
-
-// perf: Whether reading runs as subspans beats gathering them. The run arm gives up
-// the gathered arm's software prefetch, and that lookahead is what keeps a
-// DRAM-latency-bound read fast, so a run has to be long enough to cover it:
-// measured on an M2 at 2 threads, mean run 5000 recovers the whole view
-// penalty while mean run 5 costs 37% MORE than gathering. The test is the mean
-// run length against the prefetch distance, in O(1).
-inline bool runs_beat_gather(SplitInput const &node)
-{
-    return !node.shape.runs.empty() &&
-           node.rows.size() >= node.shape.runs.size() * k_col_ahead;
-}
-
-inline bool node_fills_from_runs(SplitInput const &node)
-{
-    return !node.shape.identity && runs_beat_gather(node);
-}
-
-inline void fill_columns(Dataset const &ds, floats_view grad, floats_view hess,
-                         SplitInput &node, std::span<feature_id_t const> selected,
-                         ArenaLayout const &carve)
-{
-    GhView const gh = node_gh(ds, node, grad, hess);
-    if (node_fills_from_runs(node))
-    {
-        parallel::for_each_index(selected.size(),
-                                 [&](size_t s)
-                                 {
-                                     node.hists.carve_run(carve, selected, s);
-                                     feature_id_t const fid = selected[s];
-                                     fill_column_runs(ds, fid, node.hists[fid],
-                                                      node.shape.runs, gh);
-                                 });
-        return;
-    }
-    parallel::for_each_index(selected.size(),
-                             [&](size_t s)
-                             {
-                                 node.hists.carve_run(carve, selected, s);
-                                 feature_id_t const fid = selected[s];
-                                 fill_column(ds, fid, node.hists[fid], node.rows,
-                                             node.shape.identity, gh);
-                             });
-}
-
-inline void fill_columns_lone(Dataset const &ds, floats_view grad, floats_view hess,
-                              SplitInput &node, std::span<feature_id_t const> selected,
-                              ArenaLayout const &carve, NodeHistograms &sibling)
+template <typename OnFilled>
+inline void fill_each_column(Dataset const &ds, floats_view grad, floats_view hess,
+                             SplitInput &node, std::span<feature_id_t const> selected,
+                             ArenaLayout const &carve, OnFilled &&on_filled)
 {
     GhView const gh = node_gh(ds, node, grad, hess);
     parallel::for_each_index(selected.size(),
@@ -155,8 +86,24 @@ inline void fill_columns_lone(Dataset const &ds, floats_view grad, floats_view h
                                  Histogram         &h   = node.hists[fid];
                                  fill_column(ds, fid, h, node.rows, node.shape.identity,
                                              gh);
-                                 sibling[fid] -= h;
+                                 on_filled(fid, h);
                              });
+}
+
+inline void fill_columns(Dataset const &ds, floats_view grad, floats_view hess,
+                         SplitInput &node, std::span<feature_id_t const> selected,
+                         ArenaLayout const &carve)
+{
+    fill_each_column(ds, grad, hess, node, selected, carve,
+                     [](feature_id_t, Histogram const &) {});
+}
+
+inline void fill_columns_lone(Dataset const &ds, floats_view grad, floats_view hess,
+                              SplitInput &node, std::span<feature_id_t const> selected,
+                              ArenaLayout const &carve, NodeHistograms &sibling)
+{
+    fill_each_column(ds, grad, hess, node, selected, carve,
+                     [&](feature_id_t fid, Histogram const &h) { sibling[fid] -= h; });
 }
 
 } // namespace bonsai::fill_detail

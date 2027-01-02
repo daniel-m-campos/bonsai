@@ -18,7 +18,9 @@ namespace bonsai
 // iteration, so the scaling never outlives the tree it was drawn for.
 //
 // `candidates` is the row universe the draw may pick from, which in a fit is
-// every row of the Dataset in order. A sampler emits ids out of that list,
+// every row of the Dataset in order, and which names a row once at most: GOSS
+// and MVS scale a kept row's gradient in place, once per candidate, and share
+// the candidates across threads. A sampler emits ids out of that list,
 // never positions into it, so grad, hess and the bins index by row id. `out` holds the
 // draw and is at least as long as the candidate list; the return is how much of it was
 // written. `round` is the boosting round the draw is for, counted from the model's
@@ -114,7 +116,7 @@ struct MvsSampler
 // What the booster needs to know about a sampler without naming one. Two
 // independent questions, both answered at compile time:
 //
-//   copies_view_verbatim  the emitted list IS the candidate list, in order,
+//   keeps_every_row       the emitted list IS the candidate list, in order,
 //                         so a fit's list is every row: identity is a
 //                         constant-time answer and the per-tree refill can be
 //                         skipped entirely.
@@ -126,20 +128,20 @@ struct MvsSampler
 // by being forgotten in a chain of type comparisons.
 template <typename Sa> struct sampler_traits
 {
-    static constexpr bool copies_view_verbatim = false;
-    static constexpr bool reads_gradients      = true;
+    static constexpr bool keeps_every_row = false;
+    static constexpr bool reads_gradients = true;
 };
 
 template <> struct sampler_traits<AllRowsSampler>
 {
-    static constexpr bool copies_view_verbatim = true;
-    static constexpr bool reads_gradients      = false;
+    static constexpr bool keeps_every_row = true;
+    static constexpr bool reads_gradients = false;
 };
 
 template <> struct sampler_traits<BernoulliSampler>
 {
-    static constexpr bool copies_view_verbatim = false;
-    static constexpr bool reads_gradients      = false;
+    static constexpr bool keeps_every_row = false;
+    static constexpr bool reads_gradients = false;
 };
 
 // A sampler under which a round can keep its gradients on the device: one

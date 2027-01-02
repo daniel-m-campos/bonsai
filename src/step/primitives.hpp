@@ -186,7 +186,6 @@ inline SplitInput populated_root(Dataset const &ds, floats_view grad, floats_vie
     assert(std::holds_alternative<std::monostate>(sel.draw));
     SplitInput root;
     root.rows.assign(sel.rows.begin(), sel.rows.end());
-    assert(sel.shape.runs.empty() || rows_in(sel.shape.runs) == sel.rows.size());
     root.shape = sel.shape;
     engine.populate(ds, grad, hess, root, selected);
     root.sums      = root.totals();

@@ -7,7 +7,6 @@
 #include "bonsai/multi_output_ensemble.hpp"
 #include "bonsai/objective.hpp"
 #include "bonsai/parallel.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/sampler.hpp"
 #include "bonsai/types.hpp"
 #include <algorithm>
@@ -125,14 +124,14 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
     void predict_at_binned(Dataset const &bins, floats_out y_hat,
                            size_t n_rounds) const override
     {
-        assert(y_hat.size() == bins.view_n_rows());
+        assert(y_hat.size() == bins.plane_n_rows());
         label_rows(this->raw_scores_binned(bins, n_rounds), y_hat);
     }
 
     void predict_proba_binned(Dataset const &bins, std::span<double> out) const override
     {
-        assert(out.size() == bins.view_n_rows() * n_outputs());
-        softmax_rows(this->raw_scores_binned(bins, 0), bins.view_n_rows(), n_outputs(),
+        assert(out.size() == bins.plane_n_rows() * n_outputs());
+        softmax_rows(this->raw_scores_binned(bins, 0), bins.plane_n_rows(), n_outputs(),
                      out);
     }
 
@@ -161,7 +160,7 @@ class MulticlassBooster final : public MultiOutputEnsemble<Gr, Sa>
         floats_view const   weights = train.weights();
         double              total   = 0.0;
         double              n_fit   = 0.0;
-        for (row_id_t const r : train.row_view().materialize())
+        for (size_t r = 0; r < train.plane_n_rows(); ++r)
         {
             double const w = weights.empty() ? 1.0 : static_cast<double>(weights[r]);
             if (w > 0.0)

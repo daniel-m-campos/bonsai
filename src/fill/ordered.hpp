@@ -2,7 +2,6 @@
 
 #include "bonsai/dataset.hpp"
 #include "bonsai/parallel.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/split.hpp"
 #include "bonsai/types.hpp"
 #include <cstddef>
@@ -49,13 +48,6 @@ inline GhView node_gh(Dataset const & /*ds*/, SplitInput const &node, floats_vie
     if (node.shape.identity)
     {
         return {.g = grad, .h = hess};
-    }
-    if (node.shape.runs.size() == 1)
-    {
-        RowRun const &run = node.shape.runs.front();
-        size_t const  at  = run.start;
-        return {.g = grad.subspan(at, run.size()),
-                .h = hess.empty() ? hess : hess.subspan(at, run.size())};
     }
     return ordered_gh(node.rows, grad, hess);
 }

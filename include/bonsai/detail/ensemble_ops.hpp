@@ -3,7 +3,6 @@
 #include "bonsai/dataset.hpp"
 #include "bonsai/detail/bin_walk.hpp"
 #include "bonsai/parallel.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/shap.hpp"
 #include "bonsai/tree.hpp"
 #include "bonsai/types.hpp"
@@ -39,33 +38,16 @@ inline std::vector<std::string> numbered_feature_names(size_t n)
 }
 
 // Accumulate a tree's (unscaled-by-lr) contribution over a binned Dataset's
-// rows, routing the columns the tree was grown on. Used by DART to subtract
-// dropped trees without caching per-tree train predictions, and by warm start.
+// rows, one output per row. Used by DART to subtract dropped trees without
+// caching per-tree train predictions, by warm start and by binned predict.
 template <Tree T>
-void accumulate_train_contribution(T const &tree, Dataset const &ds, floats_out out)
+void accumulate_contribution(T const &tree, Dataset const &ds, floats_out out)
 {
     auto const sb = split_bins(tree, ds);
     parallel::for_each_index(ds.plane_n_rows(),
                              [&](size_t r)
                              {
                                  out[r] += value_binned(tree, sb, [&](size_t f)
-                                                        { return ds.bin_at(f, r); });
-                             });
-}
-
-// accumulate_train_contribution's reader twin: one output per VIEW row, in the
-// view's order, which is the shape every reader over a row view answers in.
-// Identical to the twin above when the dataset is not a view.
-template <Tree T>
-void accumulate_view_contribution(T const &tree, Dataset const &ds, floats_out out)
-{
-    auto const     sb = split_bins(tree, ds);
-    RowIndex const rows{ds.row_view()};
-    parallel::for_each_index(rows.size(),
-                             [&](size_t k)
-                             {
-                                 row_id_t const r = rows[k];
-                                 out[k] += value_binned(tree, sb, [&](size_t f)
                                                         { return ds.bin_at(f, r); });
                              });
 }
@@ -236,20 +218,19 @@ template <typename Trees>
 void predict_leaf_over_binned(Trees const &trees, Dataset const &bins,
                               std::span<node_id_t> out)
 {
-    RowIndex const rows{bins.row_view()};
-    size_t const   n_trees = trees.size();
-    assert(out.size() == rows.size() * n_trees);
+    size_t const n_rows  = bins.plane_n_rows();
+    size_t const n_trees = trees.size();
+    assert(out.size() == n_rows * n_trees);
     auto const sb     = tree_split_bins(trees, bins);
-    auto const leaves = std::mdspan(out.data(), rows.size(), n_trees);
+    auto const leaves = std::mdspan(out.data(), n_rows, n_trees);
     parallel::for_each_index(
-        rows.size(),
-        [&](size_t k)
+        n_rows,
+        [&](size_t r)
         {
-            row_id_t const r      = rows[k];
-            auto const     bin_of = [&](size_t f) { return bins.bin_at(f, r); };
+            auto const bin_of = [&](size_t f) { return bins.bin_at(f, r); };
             for (size_t t = 0; t < n_trees; ++t)
             {
-                leaves[k, t] = leaf_binned(trees[t], sb[t], bin_of);
+                leaves[r, t] = leaf_binned(trees[t], sb[t], bin_of);
             }
         });
 }

@@ -402,37 +402,23 @@ inline void queue_children(ChildPair &pair, LessT gain_less,
 }
 
 template <typename F>
-void for_each_unsampled(RowView const &view, row_index_view sampled, F &&fn)
+void for_each_unsampled(size_t n_rows, row_index_view sampled, F &&fn)
 {
-    if (sampled.size() == view.size())
+    if (sampled.size() == n_rows)
     {
         return;
     }
     std::vector<row_id_t> oob;
-    oob.reserve(view.size() - sampled.size());
-    size_t j        = 0;
-    auto   consider = [&](row_id_t r)
+    oob.reserve(n_rows - sampled.size());
+    size_t j = 0;
+    for (row_id_t r = 0; r < n_rows; ++r)
     {
         if (j < sampled.size() && sampled[j] == r)
         {
             ++j;
-            return;
+            continue;
         }
         oob.push_back(r);
-    };
-    if (view.is_identity())
-    {
-        for (row_id_t r = 0; r < view.size(); ++r)
-        {
-            consider(r);
-        }
-    }
-    else
-    {
-        for (row_id_t const r : view.materialize())
-        {
-            consider(r);
-        }
     }
     parallel::for_each_index(oob.size(), [&](size_t k) { fn(oob[k]); });
 }
@@ -474,7 +460,7 @@ inline void route_unsampled(Dataset const &ds, DenseBuild const &build,
                             row_index_view sampled, RecycledOutputs &out)
 {
     auto const &nodes = build.nodes;
-    for_each_unsampled(ds.row_view(), sampled,
+    for_each_unsampled(ds.plane_n_rows(), sampled,
                        [&](row_id_t r)
                        {
                            node_id_t idx = 0;
@@ -505,7 +491,7 @@ inline GrowResult<DenseTree> DenseFrame::finish(Dataset const &ds, row_index_vie
 inline void route_unsampled(Dataset const &ds, std::span<float const> leaf_table,
                             LeafFinalize const &fin)
 {
-    for_each_unsampled(ds.row_view(), fin.row_indices,
+    for_each_unsampled(ds.plane_n_rows(), fin.row_indices,
                        [&](row_id_t r)
                        {
                            size_t index = 0;

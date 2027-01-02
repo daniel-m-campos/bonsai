@@ -61,7 +61,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
 
     void predict_staged_binned(Dataset const &bins, floats_out out) const override
     {
-        size_t const stride = bins.view_n_rows() * this->prediction_width();
+        size_t const stride = bins.plane_n_rows() * this->prediction_width();
         for (size_t r = 0; r < n_iters(); ++r)
         {
             this->predict_at_binned(bins, out.subspan(r * stride, stride), r + 1);
@@ -135,7 +135,7 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
             for (size_t k = 0; k < by_round.extent(1); ++k)
             {
                 std::ranges::fill(raw, 0.0F);
-                detail::accumulate_train_contribution(by_round[r, k], train, raw);
+                detail::accumulate_contribution(by_round[r, k], train, raw);
                 for (size_t i = 0; i < n; ++i)
                 {
                     scores[i, k] += lr * raw[i];
@@ -181,10 +181,9 @@ template <TreeGrower Gr, Sampler Sa> class MultiOutputEnsemble : public Ensemble
 
     std::vector<float> raw_scores_binned(Dataset const &bins, size_t n_rounds) const
     {
-        return raw_scores_over(
-            bins.view_n_rows(), n_rounds,
-            [&](tree_type const &tree, std::vector<float> &raw)
-            { detail::accumulate_view_contribution(tree, bins, raw); });
+        return raw_scores_over(bins.plane_n_rows(), n_rounds,
+                               [&](tree_type const &tree, std::vector<float> &raw)
+                               { detail::accumulate_contribution(tree, bins, raw); });
     }
 
     void advance_output(size_t k, size_t n, std::vector<float> const &leaf_values)

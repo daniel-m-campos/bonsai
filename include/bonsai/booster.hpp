@@ -349,7 +349,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     {
         auto const &trees = trees_.read();
         assert(trees.size() >= n_outputs_);
-        assert(bins.view_n_rows() * n_outputs_ == scores.size());
+        assert(bins.plane_n_rows() * n_outputs_ == scores.size());
         assert(!bins.mirror().bins().empty());
         size_t const first = trees.size() - n_outputs_;
         shrink_validation(scores);
@@ -357,13 +357,11 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         auto const  sb = detail::tree_split_bins(std::span{trees}.subspan(first), bins);
         auto const &m  = bins.mirror();
         auto const  rm = m.bins();
-        RowIndex const rows{bins.row_view()};
         parallel::for_each_index(
-            rows.size(),
+            bins.plane_n_rows(),
             [&](size_t i)
             {
-                row_id_t const r      = rows[i];
-                auto const     bin_of = [&](size_t f) { return rm[m.index(r, f)]; };
+                auto const bin_of = [&](size_t f) { return rm[m.index(i, f)]; };
                 for (size_t k = 0; k < n_outputs_; ++k)
                 {
                     scores[(i * n_outputs_) + k] +=
@@ -561,18 +559,14 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
         return {{row_indices_.data(), n_selected}, selection_shape(train, n_selected)};
     }
 
-    // The fit visits every plane row, so a draw's position is the row, and
-    // BONSAI_HOST_SAMPLE is unset.
-    static bool device_draw_open(Dataset const &train)
+    static bool device_draw_open()
     {
-        bool const host_forced = std::getenv("BONSAI_HOST_SAMPLE") != nullptr;
-        return !host_forced && train.row_view().is_identity();
+        return std::getenv("BONSAI_HOST_SAMPLE") == nullptr;
     }
 
-    static bool resident_rows_open(Dataset const &train)
+    static bool resident_rows_open()
     {
-        return !sampler_traits<sampler_type>::reads_gradients ||
-               device_draw_open(train);
+        return !sampler_traits<sampler_type>::reads_gradients || device_draw_open();
     }
 
     // The selection of a round the device runs whole: the sampler's draw when
@@ -582,8 +576,7 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     {
         if constexpr (requires { sampler_.draw(n_iters()); })
         {
-            if (auto const draw = sampler_.draw(n_iters());
-                draw && device_draw_open(train))
+            if (auto const draw = sampler_.draw(n_iters()); draw && device_draw_open())
             {
                 return RowSelection::of(*draw);
             }
@@ -644,51 +637,48 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     }
 
     // Fills row_indices_ for this tree from every row of the Dataset.
-    // AllRowsSampler is deterministic, so once row_indices_ holds this fit's
-    // rows (known by its minted token) the per-tree refill, a measurable
-    // membw cost at scale, is skipped. Other samplers draw fresh indices each
-    // tree out of the same list.
+    // AllRowsSampler is deterministic, so once row_indices_ holds them the
+    // per-tree refill, a measurable membw cost at scale, is skipped. Other
+    // samplers draw fresh indices each tree out of the same candidates.
     size_t refill_row_indices(Dataset const &train)
     {
-        RowView const &view     = train.row_view();
-        bool const     same_fit = rows_fit_ == train.fit_identity();
-        rows_fit_               = train.fit_identity();
-        if constexpr (sampler_traits<sampler_type>::copies_view_verbatim)
+        size_t const n = train.plane_n_rows();
+        if constexpr (sampler_traits<sampler_type>::keeps_every_row)
         {
-            if (!same_fit)
-            {
-                view.materialize_into(row_indices_);
-            }
-            return row_indices_.size();
+            list_every_row(row_indices_, n);
+            return n;
         }
         else
         {
-            if (!same_fit)
-            {
-                view.materialize_into(candidates_);
-                row_indices_.resize(view.size());
-            }
+            list_every_row(candidates_, n);
+            row_indices_.resize(n);
             return sampler_.sample(grad_, hess_, rng_, n_iters(), candidates_,
                                    row_indices_);
         }
     }
 
+    static void list_every_row(std::vector<row_id_t> &rows, size_t n_rows)
+    {
+        if (rows.size() != n_rows)
+        {
+            rows.resize(n_rows);
+            std::iota(rows.begin(), rows.end(), row_id_t{0});
+        }
+    }
+
     // What the fills may assume about this tree's row list. Constant time
-    // when the sampler emits every candidate; a drawing sampler builds its
-    // own list, so its shape is read off the list.
+    // when the sampler keeps every row; a drawing sampler builds its own
+    // list, so its shape is read off the list.
     RowShape selection_shape(Dataset const &train, size_t n_selected) const
     {
-        RowView const &view = train.row_view();
-        if constexpr (sampler_traits<sampler_type>::copies_view_verbatim)
+        if constexpr (sampler_traits<sampler_type>::keeps_every_row)
         {
-            return {.identity = view.is_identity(), .runs = {}};
+            return {.identity = true};
         }
         else
         {
-            return {.identity = view.is_identity() && n_selected == view.size() &&
-                                rows_are_identity({row_indices_.data(), n_selected},
-                                                  view.size()),
-                    .runs = {}};
+            return {.identity = rows_are_identity({row_indices_.data(), n_selected},
+                                                  train.plane_n_rows())};
         }
     }
 
@@ -739,15 +729,12 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     void contribs_over_binned(Trees const &trees, Dataset const &bins,
                               std::span<double> out, size_t n_features) const
     {
-        auto const     biases = detail::shap_biases(trees);
-        auto const     sb     = detail::tree_split_bins(trees, bins);
-        RowIndex const rows{bins.row_view()};
-        contribs_impl(trees, rows.size(), out, n_features,
-                      [&](size_t t, row_id_t position, std::span<double> phi)
-                      {
-                          tree_shap_binned(trees[t], sb[t], bins, rows[position], phi,
-                                           biases[t]);
-                      });
+        auto const biases = detail::shap_biases(trees);
+        auto const sb     = detail::tree_split_bins(trees, bins);
+        contribs_impl(
+            trees, bins.plane_n_rows(), out, n_features,
+            [&](size_t t, row_id_t row, std::span<double> phi)
+            { tree_shap_binned(trees[t], sb[t], bins, row, phi, biases[t]); });
     }
 
     BoosterConfig config_;
@@ -766,32 +753,19 @@ template <TreeGrower Gr, Sampler Sa> class Ensemble : public ITrainableBooster
     std::vector<row_id_t> row_indices_;
     // The rows a drawing sampler may pick from; empty when none draws.
     std::vector<row_id_t>                      candidates_;
-    FitId                                      rows_fit_{};
     detail::EpochCache<std::vector<DenseTree>> dense_;
     ModelShrink                                shrink_;
 };
 
 namespace detail
 {
-// The base score over the rows this fit visits, each counted by its weight
-// when the dataset carries weights.
+// The base score, each row counted by its weight when the dataset carries
+// weights.
 template <typename Obj>
-float init_score_over(Obj const &objective, floats_view targets, Dataset const &train)
+float init_score_over(Obj const &objective, floats_view targets, floats_view weights)
 {
-    RowView const    &view    = train.row_view();
-    floats_view const weights = train.weights();
-    if (view.is_identity())
-    {
-        return weights.empty() ? objective.init_score(targets)
-                               : objective.init_score(targets, weights);
-    }
-    std::vector<float> const visited = view.gather(targets);
-    if (weights.empty())
-    {
-        return objective.init_score(floats_view{visited});
-    }
-    std::vector<float> const visited_weights = view.gather(weights);
-    return objective.init_score(floats_view{visited}, floats_view{visited_weights});
+    return weights.empty() ? objective.init_score(targets)
+                           : objective.init_score(targets, weights);
 }
 
 struct Residuals
@@ -873,20 +847,21 @@ template <typename Value> struct LeafResiduals
 template <typename Sample>
 LeafResiduals<typename Sample::value_type>
 gather_residuals(size_t n_leaves, std::vector<node_id_t> const &leaf_ids,
-                 Sample const &residual_of, RowIndex const &rows, int team)
+                 Sample const &residual_of, int team)
 {
+    size_t const        n_rows     = leaf_ids.size();
     size_t const        n_blocks   = team == 1
                                          ? 1
                                          : std::min(static_cast<size_t>(team) * 4,
-                                                    std::max<size_t>(1, rows.size() / n_leaves));
-    size_t const        block_rows = (rows.size() + n_blocks - 1) / n_blocks;
+                                                    std::max<size_t>(1, n_rows / n_leaves));
+    size_t const        block_rows = (n_rows + n_blocks - 1) / n_blocks;
     std::vector<size_t> block_begin(n_blocks * n_leaves, 0);
     auto const          each_weighted_row = [&](size_t block, auto &&visit)
     {
-        size_t const stop = std::min(rows.size(), (block + 1) * block_rows);
-        for (size_t k = block * block_rows; k < stop; ++k)
+        size_t const stop = std::min(n_rows, (block + 1) * block_rows);
+        for (size_t row = block * block_rows; row < stop; ++row)
         {
-            row_id_t const r = rows[k];
+            auto const r = static_cast<row_id_t>(row);
             if (residual_of.has_weight(r))
             {
                 visit(r);
@@ -936,15 +911,13 @@ template <typename Tree, typename Obj, typename Sample>
 void renew_leaves(Obj const &objective, Tree &tree,
                   std::vector<node_id_t> const  &leaf_ids,
                   std::vector<LeafBounds> const &leaf_bounds,
-                  train_leaf_values &leaf_values, Sample const &residual_of,
-                  RowView const &view)
+                  train_leaf_values &leaf_values, Sample const &residual_of)
 {
-    RowIndex const rows{view};
-    size_t const   n_leaves = tree.leaf_id_end();
-    int const      team = rows.size() < renew_team_min_rows ? 1 : parallel::n_threads();
-    auto const     residuals =
-        gather_residuals(n_leaves, leaf_ids, residual_of, rows,
-                         rows.size() < gather_team_min_rows ? 1 : team);
+    size_t const       n_rows   = leaf_ids.size();
+    size_t const       n_leaves = tree.leaf_id_end();
+    int const          team = n_rows < renew_team_min_rows ? 1 : parallel::n_threads();
+    auto const         residuals = gather_residuals(n_leaves, leaf_ids, residual_of,
+                                            n_rows < gather_team_min_rows ? 1 : team);
     std::vector<float> renewed(n_leaves, 0.0F);
     auto const         leaves = residuals.leaves_with_residuals_largest_first();
     parallel::for_each_index_on(team, leaves.size(), 1,
@@ -968,9 +941,8 @@ void renew_leaves(Obj const &objective, Tree &tree,
             tree.set_leaf_value(leaf, renewed[leaf]);
         }
     }
-    for (size_t k = 0; k < rows.size(); ++k)
+    for (size_t r = 0; r < n_rows; ++r)
     {
-        row_id_t const r = rows[k];
         if (!residuals.of(leaf_ids[r]).empty())
         {
             leaf_values[r] = renewed[leaf_ids[r]];
@@ -982,7 +954,7 @@ void renew_leaves(Obj const &objective, Tree &tree,
 // Newton step, so the second-order weighting no longer describes it.
 template <typename Tree>
 void reproject_monotone(Tree &tree, std::vector<node_id_t> const &leaf_ids,
-                        train_leaf_values &leaf_values, RowView const &view,
+                        train_leaf_values      &leaf_values,
                         std::vector<int> const &constraints)
 {
     if (!has_monotone_constraint(constraints))
@@ -996,11 +968,9 @@ void reproject_monotone(Tree &tree, std::vector<node_id_t> const &leaf_ids,
     {
         tree.set_leaf_value(li, table[li]);
     }
-    RowIndex const rows{view};
-    for (size_t k = 0; k < rows.size(); ++k)
+    for (size_t r = 0; r < leaf_ids.size(); ++r)
     {
-        row_id_t const r = rows[k];
-        leaf_values[r]   = table[leaf_ids[r]];
+        leaf_values[r] = table[leaf_ids[r]];
     }
 }
 
@@ -1011,24 +981,22 @@ void renew_round(Obj const &objective, Tree &tree,
                  std::vector<node_id_t> const  &leaf_ids,
                  std::vector<LeafBounds> const &leaf_bounds,
                  train_leaf_values &leaf_values, floats_view labels, floats_view scores,
-                 floats_view weights, RowView const &view,
-                 std::vector<int> const &constraints)
+                 floats_view weights, std::vector<int> const &constraints)
 {
     if (weights.empty())
     {
         renew_leaves(objective, tree, leaf_ids, leaf_bounds, leaf_values,
-                     Residuals{.labels = labels, .scores = scores}, view);
+                     Residuals{.labels = labels, .scores = scores});
     }
     else
     {
         renew_leaves(
             objective, tree, leaf_ids, leaf_bounds, leaf_values,
-            WeightedResiduals{.labels = labels, .scores = scores, .weights = weights},
-            view);
+            WeightedResiduals{.labels = labels, .scores = scores, .weights = weights});
     }
     if constexpr (std::same_as<Tree, ObliviousTree>)
     {
-        reproject_monotone(tree, leaf_ids, leaf_values, view, constraints);
+        reproject_monotone(tree, leaf_ids, leaf_values, constraints);
     }
 }
 } // namespace detail
@@ -1136,7 +1104,7 @@ class Booster final : public Ensemble<Gr, Sa>
         if (trees().empty())
         {
             this->set_init_scores(
-                {detail::init_score_over(objective_, train.labels(), train)});
+                {detail::init_score_over(objective_, train.labels(), train.weights())});
             scores_.assign(train.plane_n_rows(), init_score());
         }
         else
@@ -1213,7 +1181,7 @@ class Booster final : public Ensemble<Gr, Sa>
         {
             detail::renew_round(objective_, tree, leaf_ids, leaf_bounds, leaf_values,
                                 train.labels(), floats_view{scores_}, train.weights(),
-                                train.row_view(), monotone_constraints_);
+                                monotone_constraints_);
         }
         lap(prof.renew_s);
 
@@ -1244,7 +1212,7 @@ class Booster final : public Ensemble<Gr, Sa>
         scores_.assign(train.plane_n_rows(), 0.0F);
         for (auto const &t : trees())
         {
-            detail::accumulate_train_contribution(t, train, scores_);
+            detail::accumulate_contribution(t, train, scores_);
         }
         float const init = this->base_score(0, n_iters());
         float const lr   = this->round_rate(n_iters());
@@ -1278,7 +1246,7 @@ class Booster final : public Ensemble<Gr, Sa>
                       resident_sampler<sampler_type>)
         {
             bool const open =
-                this->resident_rows_open(train) &&
+                this->resident_rows_open() &&
                 resident_round_open(config().dart_drop_rate,
                                     reproject_monotone_on_host<tree_type>(
                                         has_renew_leaf, monotone_constraints_));
@@ -1341,7 +1309,7 @@ class Booster final : public Ensemble<Gr, Sa>
         dropped_sum.assign(train.plane_n_rows(), 0.0F);
         for (size_t const i : dropped)
         {
-            detail::accumulate_train_contribution(trees()[i], train, dropped_sum);
+            detail::accumulate_contribution(trees()[i], train, dropped_sum);
         }
         parallel::for_each_index(
             scores_.size(),
@@ -1405,13 +1373,13 @@ class Booster final : public Ensemble<Gr, Sa>
     void predict_at_binned(Dataset const &bins, floats_out scores,
                            size_t n_trees) const override
     {
-        assert(bins.view_n_rows() == scores.size());
+        assert(bins.plane_n_rows() == scores.size());
         auto const  &trees = this->trees();
         size_t const k = n_trees == 0 ? trees.size() : std::min(n_trees, trees.size());
         std::ranges::fill(scores, 0.0F);
         for (size_t t = 0; t < k; ++t)
         {
-            detail::accumulate_view_contribution(trees[t], bins, scores);
+            detail::accumulate_contribution(trees[t], bins, scores);
         }
         raw_to_scores(scores, k);
     }
@@ -1437,9 +1405,9 @@ class Booster final : public Ensemble<Gr, Sa>
 
     void predict_staged_binned(Dataset const &bins, floats_out out) const override
     {
-        predict_staged_with(bins.view_n_rows(), out,
+        predict_staged_with(bins.plane_n_rows(), out,
                             [&](tree_type const &tree, std::vector<float> &raw)
-                            { detail::accumulate_view_contribution(tree, bins, raw); });
+                            { detail::accumulate_contribution(tree, bins, raw); });
     }
 
     void seed_validation_scores(features_view X, std::span<float> out,

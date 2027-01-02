@@ -105,29 +105,6 @@ void check_validation_labels(Config const &cfg, floats_view labels)
     check_label_domain(cfg, labels, "validation");
 }
 
-class SelectedLabels
-{
-  public:
-    SelectedLabels(Dataset const &dataset, floats_view labels)
-        : all_(labels), identity_(dataset.row_view().is_identity())
-    {
-        if (!identity_)
-        {
-            gathered_ = dataset.row_view().gather(labels, dataset.n_targets());
-        }
-    }
-
-    floats_view view() const
-    {
-        return identity_ ? all_ : floats_view{gathered_};
-    }
-
-  private:
-    floats_view        all_;
-    bool               identity_;
-    std::vector<float> gathered_;
-};
-
 void check_monotone_width(Config const &cfg, size_t n_features)
 {
     size_t const listed = cfg.tree_config.monotone_constraints.size();
@@ -322,7 +299,7 @@ bool has_raw_rows(LabeledData const &data)
 
 size_t eval_row_count(LabeledData const &data)
 {
-    return data.dataset.plane_n_rows() > 0 ? data.dataset.view_n_rows()
+    return data.dataset.plane_n_rows() > 0 ? data.dataset.plane_n_rows()
                                            : data.features.n_rows;
 }
 
@@ -368,10 +345,9 @@ class ValidationScorer
     ValidationScorer(Config const &cfg, Dataset const &train, LabeledData const &valid,
                      [[maybe_unused]] bool warm_start)
         : cfg_(cfg), train_(train), valid_(valid),
-          device_grower_(grower_runs_on_device(cfg.dispatch.grower_name)),
-          labels_(valid.dataset, valid.plane_labels())
+          device_grower_(grower_runs_on_device(cfg.dispatch.grower_name))
     {
-        if (valid.dataset.view_n_rows() > 0 && valid.dataset.bins_are_u8())
+        if (valid.dataset.plane_n_rows() > 0 && valid.dataset.bins_are_u8())
         {
             bins_ = &valid.dataset;
         }
@@ -381,8 +357,6 @@ class ValidationScorer
                              has_raw_rows(valid);
         }
         assert(has_raw_rows(valid) || (bins_ != nullptr && !warm_start));
-        assert(valid.dataset.row_view().is_identity() ||
-               (bins_ != nullptr && !warm_start));
     }
 
     size_t base() const
@@ -404,7 +378,7 @@ class ValidationScorer
         std::optional<float> const device_loss = route(booster);
         return device_loss.has_value()
                    ? *device_loss
-                   : round_validation_loss(booster, scores_, labels_.view());
+                   : round_validation_loss(booster, scores_, valid_.plane_labels());
     }
 
   private:
@@ -466,7 +440,6 @@ class ValidationScorer
     Dataset const         &train_;
     LabeledData const     &valid_;
     bool const             device_grower_;
-    SelectedLabels const   labels_;
     Dataset const         *bins_          = nullptr;
     bool                   defer_binning_ = false;
     bool                   device_eval_   = false;
@@ -668,14 +641,11 @@ train_with_progress(Config const &cfg, LabeledData const &train,
                     std::unique_ptr<ITrainableBooster> initial,
                     EvalHistoryRef                     eval_history)
 {
-    check_label_domain(
-        cfg, SelectedLabels(train.dataset, train.dataset.labels()).view(), "train");
+    check_label_domain(cfg, train.dataset.labels(), "train");
     check_monotone_width(cfg, train.dataset.n_features());
     if (validation)
     {
-        check_validation_labels(cfg, SelectedLabels(validation->get().dataset,
-                                                    validation->get().plane_labels())
-                                         .view());
+        check_validation_labels(cfg, validation->get().plane_labels());
     }
     select_device_for(cfg);
     [[maybe_unused]] bool const warm_start = initial != nullptr;
