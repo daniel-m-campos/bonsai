@@ -12,26 +12,36 @@ Three calls reuse a Dataset, and each does one thing:
 | `ds.subset(rows=..., columns=...)` | the bins | the kept cells, one byte each (two above 255 bins) | a Dataset of some of the rows and columns |
 | `ds.with_labels(y2, weight=w2)` | the bins, in place | nothing | the same rows under other labels |
 
-One rule covers all three, and it is the contract the rest of the chapter leans on: **a Dataset owns the binned data of exactly its rows and columns.** A subset is not a window onto its parent. It is a smaller Dataset, it fits at the speed of one, and a fit on it is the fit on `Dataset(X[rows], y[rows], reference=ds)`: on the CPU the two saved models are equal byte for byte. Only `with_labels` shares bins, because the labels and weights are all it changes. In the code these are `Dataset::select` and `Dataset::with_labels` in [`include/bonsai/dataset.hpp`](../../include/bonsai/dataset.hpp).
+One rule covers all three, and it is the contract the rest of the chapter leans on: **a Dataset owns the binned data of exactly its rows and columns.** A subset is not a window onto its parent. It is a smaller Dataset, it fits at the speed of one, and a fit on it is the fit on `Dataset(X[rows], y[rows], reference=ds)`: the two saved models are equal byte for byte, on the CPU and on a CUDA device. Only `with_labels` shares bins, because the labels and weights are all it changes. In the code these are `Dataset::select` and `Dataset::with_labels` in [`include/bonsai/dataset.hpp`](../../include/bonsai/dataset.hpp).
 
 ## What each call costs
 
-One L40S, one window of 4.16 million rows by 2,160 float32 columns (9 GB of bins), bonsai 2.15.1:
+On a device: a Jetson Orin Nano, a parent of 4,000,000 rows by 64 float32 columns, a window of 3,200,000 of its rows, 100 `cuda_depthwise` rounds at depth 6. The parent of the subset is on the device and the reference is on the host.
 
-| how the window's Dataset is made | seconds |
-|---|---|
-| `Dataset(X, y)`, finding its own cut points | 2.61 |
-| `Dataset(X, y, bin_edges=...)`, edges for every column | 2.44 |
-| `Dataset(X, y, reference=ds)`, `ds` on the host | 1.93 to 2.04 |
-| `ds.subset(rows=...)`, `ds` on the device | pending |
+| how the window's Dataset is made | make, seconds | fit, seconds |
+|---|--:|--:|
+| `ds.subset(rows=...)` | 0.11 | 7.07 |
+| `Dataset(X, y, reference=ds)` | 0.24 | 7.06 |
+| `Dataset(X, y)`, finding its own cut points | 0.41 | not timed |
 
-<!-- lead: device gather time from the GPU run -->
+The Jetson's processor and GPU share one memory, so its upload from host to device is not the one a PCIe card makes.
 
-Three things to take from it.
+On a host: an AMD EPYC 9575F with 32 cores, a parent of 2,097,152 rows by 128 float32 columns, 80% of its rows taken as one window or shuffled, 100 rounds at depth 8 on 12 threads. Finding cut points and binning the whole parent takes 0.76 s there.
 
-- **Cut points are worth sharing.** `reference=` was the fastest of the three builds, 0.57 to 0.68 s under the one that found its own cuts. It is also what makes two Datasets comparable: a model routes a Dataset by its bins only when the two share cut points, and has to go back to the raw rows otherwise.
-- **A subset skips the binning.** It copies bins that already exist, on the device when the parent is there, and does not read the raw floats.
-- **A build is paid once a window and a fit once a model.** With many fits a window, choose between the calls by memory and by what you still hold, not by build time.
+| | make, seconds | depthwise fit | leafwise fit | levelwise fit |
+|---|--:|--:|--:|--:|
+| window, `ds.subset(rows=...)` | 0.20 | 4.57 | 4.43 | 3.66 |
+| window, `Dataset(X[rows], y[rows], reference=ds)` | 0.65 | 4.58 | 4.26 | 3.68 |
+| shuffled, `ds.subset(rows=...)` | 0.50 | 4.84 | 4.10 | 3.60 |
+| shuffled, `Dataset(X[rows], y[rows], reference=ds)` | 0.79 | 4.72 | 4.37 | 3.63 |
+
+Each number is the shortest of a few runs, and the fits of one cell on that host lie up to 11% apart, so a difference of a few percent between two rows tells nothing. Three things to take from the tables.
+
+- **A subset is the cheaper way to make a Dataset of rows you already hold binned.** It took under half the time of `reference=` on the device, a third of it for a window on the host and two thirds for shuffled rows. It copies bins and does not read the raw floats.
+- **The two fit in the same time and give the same model.** Which call made the Dataset leaves no trace in the fit.
+- **Cut points are worth sharing, and more so on wide data.** One window of 4.16 million rows by 2,160 columns on an L40S took 2.61 s to build with its own cuts, 2.44 s with `bin_edges=` for every column, and 1.93 to 2.04 s with `reference=`. No subset was timed at that size. Shared cuts also make two Datasets comparable: a model routes a Dataset by its bins only when the two share cut points, and has to go back to the raw rows otherwise.
+
+A build is paid once a window and a fit once a model. With many fits a window, choose between the calls by memory and by what you still hold, not by build time.
 
 ## Recipes
 
@@ -131,6 +141,20 @@ The second point is the one that surprises. On one L40S, rolling three windows o
 | one model from the window before | 10.3, 19.0, 19.1 GB |
 
 The last row came from a loop variable that still named the previous window's last model.
+
+The same rules for a subset, on the Jetson with the 4,000,000 x 64 parent and its 3,200,000-row window, by `bonsai.cuda.memory_allocated()`:
+
+| what is alive | MiB in live buffers |
+|---|--:|
+| the parent | 244 |
+| the parent and a subset | 440 |
+| the parent, the subset deleted | 244 |
+| the subset, the parent deleted | 195 |
+| the parent, the subset and a model fit on it | 598 |
+| the parent and the model, the subset deleted | 598 |
+| the parent, the subset and the model deleted | 244 |
+
+Deleting a subset frees its bins, and a subset does not keep its parent alive. A live model holds the bins it was trained on, 195 MiB here, and 159 MiB of fit buffers, so the models of K folds kept alive hold K folds. A `pickle` round trip gives a model that holds none of it.
 
 ## Gotchas
 
