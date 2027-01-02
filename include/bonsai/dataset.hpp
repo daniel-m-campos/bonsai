@@ -14,7 +14,6 @@
 #include "bonsai/config/data_config.hpp"
 #include "bonsai/detail/column_batch.hpp"
 #include "bonsai/row_mirror.hpp"
-#include "bonsai/row_view.hpp"
 #include "bonsai/types.hpp"
 
 namespace bonsai
@@ -82,17 +81,6 @@ class Dataset
 
     size_t plane_n_rows() const;
     size_t n_features() const;
-
-    // Always every row in order, and always plane_n_rows().
-    RowView row_view() const
-    {
-        return RowView::all(store_->n_rows());
-    }
-
-    size_t view_n_rows() const
-    {
-        return store_->n_rows();
-    }
 
     // The same bins and rows under other labels: `labels` is this dataset's
     // rows in its own order, plane_n_rows x n_targets row-major, any width.

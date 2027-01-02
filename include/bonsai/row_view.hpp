@@ -2,78 +2,10 @@
 
 #include "bonsai/row_draw.hpp"
 #include "bonsai/types.hpp"
-#include <cstddef>
-#include <numeric>
-#include <span>
 #include <vector>
 
 namespace bonsai
 {
-
-// Every row of a Dataset in order, [0, size), the one list a Dataset gives.
-class RowView
-{
-  public:
-    static RowView all(size_t n_rows)
-    {
-        RowView view;
-        view.size_ = n_rows;
-        return view;
-    }
-
-    size_t size() const
-    {
-        return size_;
-    }
-
-    static constexpr bool is_identity()
-    {
-        return true;
-    }
-
-    void materialize_into(std::vector<row_id_t> &out) const
-    {
-        out.resize(size_);
-        std::iota(out.begin(), out.end(), row_id_t{0});
-    }
-
-    std::vector<row_id_t> materialize() const
-    {
-        std::vector<row_id_t> out;
-        materialize_into(out);
-        return out;
-    }
-
-    // The values of every row, `width` per row.
-    std::vector<float> gather(std::span<float const> values, size_t width = 1) const
-    {
-        auto const block = values.first(size_ * width);
-        return {block.begin(), block.end()};
-    }
-
-  private:
-    size_t size_ = 0;
-};
-
-// A RowView's positions as row ids, which are the same numbers.
-class RowIndex
-{
-  public:
-    explicit RowIndex(RowView const &view) : size_(view.size()) {}
-
-    size_t size() const
-    {
-        return size_;
-    }
-
-    row_id_t operator[](size_t position) const
-    {
-        return static_cast<row_id_t>(position);
-    }
-
-  private:
-    size_t size_ = 0;
-};
 
 // What a fill may assume about a row list beyond the ids themselves.
 // `identity` is true only when the list is exactly [0, n_rows), which lets

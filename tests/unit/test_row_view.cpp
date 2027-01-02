@@ -117,14 +117,6 @@ std::string grown(Dataset const &ds, std::span<float const> grad,
 
 } // namespace
 
-TEST_CASE("RowView: lists every row in order", "[rows]")
-{
-    RowView const view = RowView::all(1000);
-    CHECK(view.size() == 1000);
-    CHECK(view.is_identity());
-    CHECK(view.materialize() == iota_rows(0, 1000));
-}
-
 // A sampler's list leaves most of the plane behind, and the fills gather
 // through it: the tree it grows is the tree its rows grow on their own.
 TEST_CASE("DepthwiseGrower: a row list grows the tree its rows grow on their own",
