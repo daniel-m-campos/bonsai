@@ -1,4 +1,4 @@
-# The public proof of decision 59: an arm64 Mac and an x86-64 Linux box
+# The public proof of decision 59: an arm64 and an x86-64 Linux box
 # train the model_hash.py reference model and must produce byte-identical
 # files. No reference library makes — or gates — this claim.
 name: cross-arch determinism
@@ -57,23 +57,22 @@ jobs:
           echo "serial=$(echo "$out" | awk '/serial_sha256:/{print $2}')" >> "$GITHUB_OUTPUT"
           echo "parallel=$(echo "$out" | awk '/^sha256:/{print $2}')" >> "$GITHUB_OUTPUT"
 
-  hash-arm-macos:
-    runs-on: macos-15
+  hash-arm-linux:
+    runs-on: ubuntu-24.04-arm
     outputs:
       serial: ${{ steps.hash.outputs.serial }}
       parallel: ${{ steps.hash.outputs.parallel }}
     steps:
       - uses: actions/checkout@v4
-      # Mirrors the Makefile's Darwin toolchain: the llvm@21 keg + libomp.
-      - run: brew install llvm@21 libomp ninja ccache
+      - uses: ./.github/actions/setup-llvm
       - uses: astral-sh/setup-uv@v5
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: hash-arm-macos
+          key: hash-arm-linux
       - uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-build-macos-${{ hashFiles('CMakeLists.txt') }}
+          key: deps-build-arm-${{ hashFiles('CMakeLists.txt') }}
       - run: uv venv .venv && uv pip install --python .venv/bin/python "nanobind<3" numpy typing_extensions
       - run: make python
       - id: hash
@@ -84,16 +83,16 @@ jobs:
           echo "parallel=$(echo "$out" | awk '/^sha256:/{print $2}')" >> "$GITHUB_OUTPUT"
 
   compare:
-    needs: [hash-x86-linux, hash-arm-macos]
+    needs: [hash-x86-linux, hash-arm-linux]
     runs-on: ubuntu-24.04
     steps:
       - name: Same bits on every architecture
         run: |
           xs="${{ needs.hash-x86-linux.outputs.serial }}"
-          as="${{ needs.hash-arm-macos.outputs.serial }}"
+          as="${{ needs.hash-arm-linux.outputs.serial }}"
           xp="${{ needs.hash-x86-linux.outputs.parallel }}"
-          ap="${{ needs.hash-arm-macos.outputs.parallel }}"
-          echo "serial    x86-64 linux : $xs    arm64 macos : $as"
-          echo "parallel  x86-64 linux : $xp    arm64 macos : $ap"
+          ap="${{ needs.hash-arm-linux.outputs.parallel }}"
+          echo "serial    x86-64 linux : $xs    arm64 linux : $as"
+          echo "parallel  x86-64 linux : $xp    arm64 linux : $ap"
           test -n "$xs" && test -n "$as" && test "$xs" = "$as"
           test -n "$xp" && test -n "$ap" && test "$xp" = "$ap"
