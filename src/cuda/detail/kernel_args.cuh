@@ -227,7 +227,6 @@ struct WeightedLeafRows
     float const    *labels;
     float const    *scores;
     float const    *weights;
-    uint32_t const *rows;
     uint32_t        n;
 };
 

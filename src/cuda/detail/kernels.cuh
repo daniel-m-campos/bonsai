@@ -165,16 +165,14 @@ inline __device__ void zero_shared(hist_int_t *sh, uint32_t n)
     __syncthreads();
 }
 
-template <typename RowAt>
-__forceinline__ __device__ void fold_gh_absmax(float2 const *gh, uint32_t n,
-                                               RowAt row_at, uint2 *absmax)
+__global__ void gh_absmax_kernel(float2 const *gh, uint32_t n, uint2 *absmax)
 {
     float          mg   = 0.0F;
     float          mh   = 0.0F;
     uint32_t const span = gridDim.x * blockDim.x;
     for (uint32_t r = (blockIdx.x * blockDim.x) + threadIdx.x; r < n; r += span)
     {
-        float2 const row = gh[row_at(r)];
+        float2 const row = gh[r];
         mg               = fmaxf(mg, fabsf(row.x));
         mh               = fmaxf(mh, fabsf(row.y));
     }
@@ -188,17 +186,6 @@ __forceinline__ __device__ void fold_gh_absmax(float2 const *gh, uint32_t n,
         atomicMax(&absmax->x, __float_as_uint(mg));
         atomicMax(&absmax->y, __float_as_uint(mh));
     }
-}
-
-__global__ void gh_absmax_kernel(float2 const *gh, uint32_t n, uint2 *absmax)
-{
-    fold_gh_absmax(gh, n, [](uint32_t r) { return r; }, absmax);
-}
-
-__global__ void gh_absmax_listed_kernel(float2 const *gh, row_id_t const *rows,
-                                        uint32_t n, uint2 *absmax)
-{
-    fold_gh_absmax(gh, n, [rows](uint32_t r) { return rows[r]; }, absmax);
 }
 
 inline __device__ float fixed_point_scale(uint32_t absmax_bits, uint32_t n_rows,
@@ -228,20 +215,11 @@ __global__ void gh_quant_kernel(uint2 const *absmax, uint32_t n_rows, GhQuant *o
     *out      = q;
 }
 
-inline void launch_gh_quant(float2 const *gh, row_id_t const *listed, uint32_t n,
-                            uint2 *absmax, GhQuant *out)
+inline void launch_gh_quant(float2 const *gh, uint32_t n, uint2 *absmax, GhQuant *out)
 {
     dim3 const grid = strided_grid(n, 1024);
     check(cudaMemset(absmax, 0, sizeof(uint2)), "absmax zero");
-    if (listed == nullptr)
-    {
-        gh_absmax_kernel<<<grid, dim3(k_linear_threads)>>>(gh, n, absmax);
-    }
-    else
-    {
-        gh_absmax_listed_kernel<<<grid, dim3(k_linear_threads)>>>(gh, listed, n,
-                                                                  absmax);
-    }
+    gh_absmax_kernel<<<grid, dim3(k_linear_threads)>>>(gh, n, absmax);
     check(cudaGetLastError(), "absmax launch");
     gh_quant_kernel<<<dim3(1), dim3(1)>>>(absmax, n, out);
     check(cudaGetLastError(), "quant launch");
@@ -2539,17 +2517,15 @@ inline __device__ uint32_t leaf_of_row(BinT const *bins, uint32_t const *n_bins,
 template <typename BinT>
 __global__ void route_add_kernel(BinT const *bins, uint32_t const *n_bins,
                                  uint32_t n_rows, uint32_t n_feats, NodeTableRef nodes,
-                                 float lr, float *scores, uint32_t n,
-                                 uint32_t const *bin_rows, uint32_t const *score_rows)
+                                 float lr, float *scores, uint32_t n)
 {
     uint32_t const k = (blockIdx.x * blockDim.x) + threadIdx.x;
     if (k >= n)
     {
         return;
     }
-    uint32_t const r   = mapped_row(bin_rows, k);
-    uint32_t const idx = leaf_of_row(bins, n_bins, n_rows, n_feats, nodes, r);
-    scores[mapped_row(score_rows, k)] += lr * nodes.value[idx];
+    uint32_t const idx = leaf_of_row(bins, n_bins, n_rows, n_feats, nodes, k);
+    scores[k] += lr * nodes.value[idx];
 }
 
 __global__ void score_shrink_kernel(float *scores, uint32_t n, float factor,
@@ -2578,15 +2554,14 @@ inline __device__ float float_of_sortable(uint32_t u)
 template <typename BinT>
 __global__ void route_leaf_kernel(BinT const *bins, uint32_t const *n_bins,
                                   uint32_t n_rows, uint32_t n_feats, NodeTableRef nodes,
-                                  uint32_t n, uint32_t const *rows, uint32_t *leaf_ids)
+                                  uint32_t n, uint32_t *leaf_ids)
 {
     uint32_t const k = (blockIdx.x * blockDim.x) + threadIdx.x;
     if (k >= n)
     {
         return;
     }
-    leaf_ids[k] =
-        leaf_of_row(bins, n_bins, n_rows, n_feats, nodes, mapped_row(rows, k));
+    leaf_ids[k] = leaf_of_row(bins, n_bins, n_rows, n_feats, nodes, k);
 }
 
 inline __device__ uint32_t select_shift(uint32_t pass)
@@ -2613,8 +2588,8 @@ inline __device__ float residual_of(float const *labels, float const *scores,
 
 __global__ void renew_count_kernel(uint32_t const *leaf_ids, float const *labels,
                                    float const *scores, uint32_t n,
-                                   uint32_t const *rows, LeafSelect const *select,
-                                   uint32_t pass, uint32_t *hist)
+                                   LeafSelect const *select, uint32_t pass,
+                                   uint32_t *hist)
 {
     uint32_t const k = (blockIdx.x * blockDim.x) + threadIdx.x;
     if (k >= n)
@@ -2622,8 +2597,7 @@ __global__ void renew_count_kernel(uint32_t const *leaf_ids, float const *labels
         return;
     }
     uint32_t const leaf = leaf_ids[k];
-    uint32_t const key =
-        sortable_bits(residual_of(labels, scores, mapped_row(rows, k)));
+    uint32_t const key  = sortable_bits(residual_of(labels, scores, k));
     if (select_prefix_holds(key, select[leaf].prefix, pass))
     {
         atomicAdd(&hist[(leaf * k_select_digits) + select_digit(key, pass)], 1U);
@@ -2696,18 +2670,17 @@ __global__ void renew_narrow_kernel(uint32_t *hist, uint32_t pass, double alpha,
 
 __global__ void renew_huber_kernel(uint32_t const *leaf_ids, float const *labels,
                                    float const *scores, uint32_t n,
-                                   uint32_t const *rows, LeafSelect const *select,
-                                   float delta, double scale, unsigned long long *sums)
+                                   LeafSelect const *select, float delta, double scale,
+                                   unsigned long long *sums)
 {
     uint32_t const k = (blockIdx.x * blockDim.x) + threadIdx.x;
     if (k >= n)
     {
         return;
     }
-    uint32_t const leaf = leaf_ids[k];
-    float const    q    = float_of_sortable(select[leaf].prefix);
-    float const    dev =
-        clamped_deviation(residual_of(labels, scores, mapped_row(rows, k)), q, delta);
+    uint32_t const  leaf  = leaf_ids[k];
+    float const     q     = float_of_sortable(select[leaf].prefix);
+    float const     dev   = clamped_deviation(residual_of(labels, scores, k), q, delta);
     long long const fixed = llround(static_cast<double>(dev) * scale);
     atomicAdd(&sums[leaf], static_cast<unsigned long long>(fixed));
 }
@@ -2766,7 +2739,7 @@ __global__ void renew_weight_totals_kernel(WeightedLeafRows in, double plane_sca
     {
         return;
     }
-    float const w = in.weights[mapped_row(in.rows, k)];
+    float const w = in.weights[k];
     if (positive_finite_weight(w))
     {
         uint32_t const leaf = in.leaf_ids[k];
@@ -2800,14 +2773,13 @@ __global__ void renew_weighted_count_kernel(WeightedLeafRows          in,
     {
         return;
     }
-    uint32_t const key =
-        sortable_bits(residual_of(in.labels, in.scores, mapped_row(in.rows, k)));
+    uint32_t const key  = sortable_bits(residual_of(in.labels, in.scores, k));
     uint32_t const leaf = in.leaf_ids[k];
     if (!select_prefix_holds(key, select[leaf].prefix, pass))
     {
         return;
     }
-    float const w = in.weights[mapped_row(in.rows, k)];
+    float const w = in.weights[k];
     if (positive_finite_weight(w))
     {
         atomicAdd(&hist[(leaf * k_select_digits) + select_digit(key, pass)],
@@ -2884,8 +2856,8 @@ __global__ void renew_weighted_huber_kernel(WeightedLeafRows          in,
     {
         return;
     }
-    float const residual = residual_of(in.labels, in.scores, mapped_row(in.rows, k));
-    float const w        = in.weights[mapped_row(in.rows, k)];
+    float const residual = residual_of(in.labels, in.scores, k);
+    float const w        = in.weights[k];
     if (!positive_finite_weight(w))
     {
         return;

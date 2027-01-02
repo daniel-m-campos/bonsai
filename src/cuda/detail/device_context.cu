@@ -786,7 +786,7 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
                        resident.labels_at(),
                        resident.weighted ? resident.weights.data() : nullptr, n,
                        grads.gh.data());
-        quantize_over(resident.rows);
+        quantize_gradients();
         finish_kernels_for_profile();
         lap(prof_counters.obj_kernel_s);
         return;
@@ -797,20 +797,15 @@ void CudaDeviceContext::begin_tree(Dataset const &ds, floats_view grad,
     grads.hess_raw.upload(hess.data(), hess.size());
     grads.gh.reserve(grad.size());
     interleave(grads.grad_raw.data(), grads.hess_raw.data(), n, grads.gh.data());
-    if (grads.rows_key != ds.fit_identity())
-    {
-        grads.rows.stage(ds.row_view());
-        grads.rows_key = ds.fit_identity();
-    }
-    quantize_over(grads.rows);
+    quantize_gradients();
     lap(prof_counters.gh_upload_s);
 }
 
-void CudaDeviceContext::quantize_over(RowMap const &fit_rows)
+void CudaDeviceContext::quantize_gradients()
 {
     grads.absmax.reserve(1);
     grads.quant.reserve(1);
-    launch_gh_quant(grads.gh.data(), fit_rows.data(), static_cast<uint32_t>(fit_rows.n),
+    launch_gh_quant(grads.gh.data(), static_cast<uint32_t>(data.key.n_rows),
                     grads.absmax.data(), grads.quant.data());
 }
 
@@ -871,7 +866,7 @@ uint32_t CudaDeviceContext::stage_drawn_rows(MvsDraw const &draw)
     grads.row_weights.reserve(n_rows);
     weigh_rows(draw, n_rows, grads.gh.data(), grads.run_sums, grads.derived_reg,
                grads.row_weights.data());
-    quantize_over(resident.rows);
+    quantize_gradients();
     grads.weighted_by_draw = true;
     lvl.rows.reserve(n_rows);
     ++prof_counters.root_draws;
@@ -940,7 +935,7 @@ void CudaDeviceContext::begin_root(Dataset const &ds, floats_view grad,
         root.sums      = fetch_root_sums();
         root.row_count = n;
     }
-    else if (resident.armed || n == ds.view_n_rows())
+    else if (resident.armed || n == ds.plane_n_rows())
     {
         launch_root_sums(lvl.gh_ordered.data(), n);
         root.sums      = fetch_root_sums();
@@ -1701,8 +1696,7 @@ bool CudaDeviceContext::resident_begin(Dataset const &ds, DeviceObjective object
     resident.n_targets     = k;
     resident.active        = 0;
     resident.learning_rate = learning_rate;
-    resident.rows.stage_each_once(ds.row_view());
-    resident.armed = true;
+    resident.armed         = true;
     return true;
 }
 
@@ -1766,7 +1760,7 @@ void CudaDeviceContext::resident_route_leaves(uint32_t n)
             route_leaf_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
                 bins, data.n_bins_ptr(), static_cast<uint32_t>(data.key.n_rows),
                 static_cast<uint32_t>(data.key.n_feats), resident.nodes.ref(), n,
-                resident.rows.data(), resident.leaf_ids.data());
+                resident.leaf_ids.data());
         });
     check(cudaGetLastError(), "resident route launch");
 }
@@ -1801,7 +1795,7 @@ void CudaDeviceContext::resident_renew_counted(uint32_t n, uint32_t n_nodes)
         {
             renew_count_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
                 resident.leaf_ids.data(), resident.labels_at(), resident.scores_at(), n,
-                resident.rows.data(), digits.select.data(), pass, digits.hist.data());
+                digits.select.data(), pass, digits.hist.data());
         });
     auto const *huber = std::get_if<DeviceHuber>(&resident.objective);
     double      scale = 0.0;
@@ -1811,8 +1805,7 @@ void CudaDeviceContext::resident_renew_counted(uint32_t n, uint32_t n_nodes)
         resident.sums.reserve_zeroed(n_nodes, "resident huber sums zero");
         renew_huber_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
             resident.leaf_ids.data(), resident.labels_at(), resident.scores_at(), n,
-            resident.rows.data(), digits.select.data(), huber->delta, scale,
-            resident.sums.data());
+            digits.select.data(), huber->delta, scale, resident.sums.data());
         check(cudaGetLastError(), "resident huber sum launch");
     }
     renew_values_kernel<<<covering_grid(n_nodes), dim3(k_linear_threads)>>>(
@@ -1827,7 +1820,6 @@ void CudaDeviceContext::resident_renew_weighted(uint32_t n, uint32_t n_nodes)
                                 .labels   = resident.labels_at(),
                                 .scores   = resident.scores_at(),
                                 .weights  = resident.weights.data(),
-                                .rows     = resident.rows.data(),
                                 .n        = n};
     resident_select_weighted(rows, n_nodes);
     auto const *huber = std::get_if<DeviceHuber>(&resident.objective);
@@ -1884,7 +1876,7 @@ std::vector<float> CudaDeviceContext::resident_finalize(
     wait_for_profile(lap);
     resident.nodes.stage(nodes);
 
-    auto const         n = static_cast<uint32_t>(resident.rows.n);
+    auto const         n = static_cast<uint32_t>(resident.n_rows);
     std::vector<float> renewed;
     if (renew_leaf_on_device(resident.objective) && n > 0)
     {
@@ -1893,15 +1885,13 @@ std::vector<float> CudaDeviceContext::resident_finalize(
         renewed = resident.nodes.value.host;
         lap(prof_counters.renew_kernel_s);
     }
-    auto const n_once = static_cast<uint32_t>(resident.rows.n_once);
     data.dispatch_bins(
         [&](auto const *bins)
         {
-            route_add_kernel<<<covering_grid(n_once), dim3(k_linear_threads)>>>(
+            route_add_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
                 bins, data.n_bins_ptr(), static_cast<uint32_t>(data.key.n_rows),
                 static_cast<uint32_t>(data.key.n_feats), resident.nodes.ref(),
-                resident.learning_rate, resident.scores_at(), n_once,
-                resident.rows.each_once(), resident.rows.each_once());
+                resident.learning_rate, resident.scores_at(), n);
         });
     check(cudaGetLastError(), "resident route+add launch");
     finish_kernels_for_profile();
@@ -2095,7 +2085,7 @@ std::optional<float> CudaDeviceContext::eval_accumulate(
     auto const n = static_cast<uint32_t>(veval.plane_rows);
     route_add_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
         veval.bin_source, veval.n_bins.data(), n, static_cast<uint32_t>(veval.n_feats),
-        veval.nodes.ref(), lr, veval.scores_at(), n, nullptr, nullptr);
+        veval.nodes.ref(), lr, veval.scores_at(), n);
     check(cudaGetLastError(), "eval route+add launch");
     if (has_device_form(veval.objective))
     {

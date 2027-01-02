@@ -84,8 +84,6 @@ struct CudaDeviceContext
         DeviceBuffer<double>  derived_reg;
         DeviceBuffer<float>   row_weights;
         bool                  weighted_by_draw = false;
-        RowMap                rows;
-        FitId                 rows_key{};
     };
 
     struct LevelPipeline
@@ -289,7 +287,6 @@ struct CudaDeviceContext
         size_t              n_rows        = 0;
         size_t              n_targets     = 1;
         size_t              active        = 0;
-        RowMap              rows;
         float              *labels_at()
         {
             return labels.data() + (active * n_rows);
@@ -421,7 +418,7 @@ struct CudaDeviceContext
     uint32_t   stage_drawn_rows(MvsDraw const &draw);
     uint32_t   stage_root_rows(SplitInput const &root, AnyRowDraw const &draw);
     void       begin_tree(Dataset const &ds, floats_view grad, floats_view hess);
-    void       quantize_over(RowMap const &fit_rows);
+    void       quantize_gradients();
     void       begin_root(Dataset const &ds, floats_view grad, floats_view hess,
                           SplitInput &root, std::span<feature_id_t const> selected,
                           AnyRowDraw const &draw);
