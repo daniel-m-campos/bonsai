@@ -207,7 +207,7 @@ class BinStore
 
     // Fills the mirror's buffer from the host columns; the mirror decides
     // the layout and calls this at most once.
-    void mint_into(std::span<uint8_t> out_bins) const;
+    void fill_mirror(std::span<uint8_t> out_bins) const;
 
     // The live columns: materialized on first touch for a plane-backed
     // store, the host columns otherwise.

@@ -110,11 +110,12 @@ RowMirror const &BinStore::mirror() const
     {
         return *row_major_;
     }
-    row_major_->mint_once([this](std::span<uint8_t> out_bins) { mint_into(out_bins); });
+    row_major_->mint_once([this](std::span<uint8_t> out_bins)
+                          { fill_mirror(out_bins); });
     return *row_major_;
 }
 
-void BinStore::mint_into(std::span<uint8_t> out_bins) const
+void BinStore::fill_mirror(std::span<uint8_t> out_bins) const
 {
     auto const  &cols = std::get<U8Columns>(columns());
     size_t const f    = cols.size();
