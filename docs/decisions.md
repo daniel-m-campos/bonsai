@@ -3812,7 +3812,7 @@ Neither condition holds. 740cd820's median is 1.3% below one a63031fc build (p 0
 | a default build, then a releasing build | 458 | 1,120 | 544 |
 | `train` from raw arrays, three times | 551 | 1,984 | no keyword |
 
-The pool gives memory out in 32 MiB blocks on this device. After a releasing build the process holds 256 MiB against a plane of 183, and the 73 MiB between was not traced: the figure is the same whether the pool is trimmed when the copy is freed or after the whole build.
+The pool gives memory out in 32 MiB blocks on this device. After one releasing build the process holds 224 MiB against a plane of 183, and 256 after the four builds of the table's sixth row. The 41 MiB between was not traced: the figure is the same whether the pool is trimmed when the copy is freed or after the whole build.
 
 **Measured: what it costs.** The cost is in the build, once a build, and grows with the copy returned. The same Jetson, seconds for one build, four fresh processes an arm run in turn, three builds a process, each Dataset dropped before the next:
 
