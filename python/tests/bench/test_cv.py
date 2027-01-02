@@ -46,8 +46,8 @@ def test_walk_forward_training_sets_grow():
 
 
 def test_walk_forward_folds_are_contiguous():
-    """A contiguous fold is what a row descriptor encodes as a range, which
-    is the whole reason this scheme is cheap."""
+    """Every walk-forward fold is one run of rows, so a gather reads the parent
+    straight through."""
     for tr, te in cv.folds_of(_cell(scheme="walk_forward")):
         assert np.array_equal(tr, np.arange(tr[0], tr[-1] + 1))
         assert np.array_equal(te, np.arange(te[0], te[-1] + 1))
@@ -65,8 +65,8 @@ def test_shuffled_folds_partition_the_rows():
 
 
 def test_shuffled_folds_are_scattered():
-    """The counterpart claim: these are not ranges, which is what makes them
-    the expensive case every library pays for."""
+    """The counterpart claim: these are not ranges, so the two schemes give a
+    gather different reads."""
     tr, _ = cv.folds_of(_cell(scheme="shuffled"))[0]
     assert not np.array_equal(tr, np.arange(tr[0], tr[-1] + 1))
 
@@ -130,11 +130,11 @@ def test_fit_and_score_account_for_the_loop():
     assert out[cv.FIT_LOOP_S] > 0 and out[cv.SCORE_LOOP_S] >= 0
 
 
-@pytest.mark.parametrize("strategy", [cv.Strategy.VIEW, cv.Strategy.COPY])
+@pytest.mark.parametrize("strategy", [cv.Strategy.SUBSET, cv.Strategy.REFERENCE])
 def test_both_strategies_score_the_same_way(strategy, monkeypatch):
-    """A view scored through a Dataset view takes the host bin walk a
-    device-resident view still falls back to. If the arms scored
-    differently the comparison would be about predict, not about folds."""
+    """Every arm scores the raw test matrix. One that scored a Dataset would
+    pay for making it and walk bins instead, and the comparison would be about
+    predict, not about folds."""
     import bonsai
 
     seen = []
@@ -150,19 +150,19 @@ def test_both_strategies_score_the_same_way(strategy, monkeypatch):
 
 
 @pytest.mark.parametrize("scheme", ["walk_forward", "shuffled"])
-def test_a_view_and_a_copy_fit_the_same_folds(scheme):
-    """The control that makes the comparison mean anything: the view arm and
-    the materialized arm must score identically, or a speed difference could
+def test_subset_and_reference_fit_the_same_folds(scheme):
+    """The control that makes the comparison mean anything: the subset arm and
+    the reference arm must score identically, or a speed difference could
     just be one of them doing less work."""
-    view = runners.worker(_spec(scheme=scheme, strategy=cv.Strategy.VIEW))
-    copy = runners.worker(_spec(scheme=scheme, strategy=cv.Strategy.COPY))
-    assert view[cv.R2_FOLDS] == copy[cv.R2_FOLDS]
+    subset = runners.worker(_spec(scheme=scheme, strategy=cv.Strategy.SUBSET))
+    reference = runners.worker(_spec(scheme=scheme, strategy=cv.Strategy.REFERENCE))
+    assert subset[cv.R2_FOLDS] == reference[cv.R2_FOLDS]
 
 
-def test_the_strategy_defaults_to_the_view():
+def test_the_strategy_defaults_to_subset():
     assert (
         runners.worker(_spec())[cv.R2_FOLDS]
-        == runners.worker(_spec(strategy=cv.Strategy.VIEW))[cv.R2_FOLDS]
+        == runners.worker(_spec(strategy=cv.Strategy.SUBSET))[cv.R2_FOLDS]
     )
 
 
@@ -187,14 +187,14 @@ def test_the_lightgbm_arm_fits_where_its_variant_says(variant, want, monkeypatch
 
 
 @pytest.mark.parametrize("variant", ["lgbm_cpu", "catboost_cpu", "xgb_hist"])
-def test_only_bonsai_is_offered_the_copy_strategy(variant):
-    """A copy cell asks "what would this cost materialized", which only
-    bonsai can answer, because only bonsai had the choice. The others record
-    a refusal rather than re-running their single path under a second label
-    and inflating the row count with duplicates."""
-    spec = _spec(strategy=cv.Strategy.COPY)
+def test_only_bonsai_has_a_reference_arm(variant):
+    """A reference cell asks what binning each fold's raw rows would cost next
+    to gathering its bins, which this suite asks of bonsai alone. The others
+    record a refusal rather than re-running their subset arm under a second
+    label and inflating the row count with duplicates."""
+    spec = _spec(strategy=cv.Strategy.REFERENCE)
     spec[runlog.Row.VARIANT] = variant
-    with pytest.raises(RuntimeError, match=r"unsupported: .* offers no 'copy'"):
+    with pytest.raises(RuntimeError, match=r"unsupported: .* no 'reference' arm"):
         runners.worker(spec)
 
 

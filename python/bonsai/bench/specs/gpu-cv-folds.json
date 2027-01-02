@@ -9,9 +9,9 @@
     {"axis": "folds", "rows": 4194304, "cols": 128, "n_test": 1,
      "folds": 5, "scheme": "shuffled"},
     {"axis": "folds", "rows": 4194304, "cols": 128, "n_test": 1,
-     "folds": 5, "scheme": "walk_forward", "strategy": "copy"},
+     "folds": 5, "scheme": "walk_forward", "strategy": "reference"},
     {"axis": "folds", "rows": 4194304, "cols": 128, "n_test": 1,
-     "folds": 5, "scheme": "shuffled", "strategy": "copy"}
+     "folds": 5, "scheme": "shuffled", "strategy": "reference"}
   ],
   "variants": ["bonsai_cuda_depthwise", "xgb_cuda", "lgbm_cuda", "catboost_gpu"],
   "threads": [16],

@@ -1,29 +1,32 @@
 """What a k-fold cross-validation loop costs, per library.
 
 Every suite beside this one measures a single fit. This one measures the
-loop: bin once, then fit k times over k row selections out of the same
+loop: ingest once, then fit k times over k row selections out of the same
 data. That is a different question, and the libraries answer it very
 differently.
 
-The axis is how each library produces a fold's training set from an
-already-binned dataset:
+The axis is how each library produces a fold's training set from the data
+it ingested once:
 
-===============  ==========================================================
-bonsai view      ``ds.subset(rows=tr)``: a row descriptor over the parent's
-                 plane. Nothing is copied, so k folds cost one plane.
-bonsai copy      ``Dataset(X[tr], y[tr], reference=ds)``: the same fit with
-                 the fold materialized, which is what the view is measured
-                 against.
-lightgbm         ``Dataset.subset(idx)``: reuses the bin mappers but
-                 scalar-gathers a fresh bin buffer per fold.
-xgboost          ``DMatrix.slice(idx)``: copies the raw matrix AND discards
-                 the cuts, so every fold re-quantizes.
-xgboost qdm      ``QuantileDMatrix.slice(idx)``: raises. Recorded as a
-                 refusal rather than omitted, because "cannot" is the
-                 measurement.
-catboost         ``Pool.slice(idx)``: range views over shared quantized
-                 bins, the only other library that does not copy.
-===============  ==========================================================
+==================  =======================================================
+bonsai subset       ``ds.subset(rows=tr)``: gathers the fold's bins out of
+                    the parent into a Dataset of their own, on the device
+                    when the parent is there. Nothing is binned again.
+bonsai reference    ``Dataset(X[tr], y[tr], reference=ds)``: slices the raw
+                    rows and bins them under the parent's cuts. The fold
+                    holds the same bins as the subset arm's, so the two arms
+                    differ only in how those bins are made.
+lightgbm subset     ``Dataset.subset(idx)``: reuses the bin mappers and
+                    gathers a fresh bin buffer per fold.
+xgboost subset      ``DMatrix.slice(idx)``: copies the raw rows. A DMatrix
+                    carries no cuts, so every fold's fit finds its own.
+xgboost quantile    ``QuantileDMatrix.slice(idx)``: raises. Recorded as a
+                    refusal rather than omitted, because "cannot" is the
+                    measurement.
+catboost subset     ``Pool.slice(idx)``: a selection over the parent's raw
+                    columns, which it does not copy. The Pool is not
+                    quantized, so every fold's fit bins its rows again.
+==================  =======================================================
 
 Three numbers come out. ``loop_s`` is the whole k-fold loop and is what a
 tuning run actually waits on; ``fit_loop_s`` is the part of it that builds
@@ -32,8 +35,9 @@ and ``score_loop_s`` is the rest. They are split because every arm here
 scores from the same raw test matrix but builds its folds differently, so
 a sum could hide a fold mechanism winning while its predict path lost.
 ``peak_gb_pid`` (NVML, per process, sampled by the parent) is what decides
-whether k folds fit on the card at all, which at large k is the binding
-constraint rather than time.
+whether the loop fits on the card at all. Both bonsai arms hold the parent's
+bins and a fold's own beside them, so it follows the size of a fold and not
+the number of folds.
 
 The shared structure is built once per arm and timed as ``ingest_s``; a
 runner that rebuilt it per fold would be measuring ingest k times and
@@ -53,20 +57,26 @@ from bonsai.bench.variants import Device, resolve
 
 
 class Strategy:
-    """How a fold's training set is produced. Carried by committed rows."""
+    """How a fold's training set is produced.
 
-    VIEW = "view"
-    COPY = "copy"
+    ``subset`` is the library's own call for selecting rows of what it already
+    ingested, ``reference`` bins the fold's raw rows under the parent's cuts,
+    and ``quantile`` is ``subset`` asked of an xgboost ``QuantileDMatrix``.
+    """
+
+    SUBSET = "subset"
+    REFERENCE = "reference"
     QUANTILE = "quantile"
 
 
-# What each library offers. A cell naming a strategy a library lacks becomes
-# the refusal row described above, not a duplicate of its only behavior.
+# The arms this suite runs per library. lightgbm and xgboost can also bin
+# under another dataset's cuts; no arm here does. A cell naming a strategy with
+# no arm becomes a refusal row, not a duplicate of the library's other arm.
 _STRATEGIES = {
-    "bonsai": (Strategy.VIEW, Strategy.COPY),
-    "lgbm": (Strategy.VIEW,),
-    "xgb": (Strategy.VIEW, Strategy.QUANTILE),
-    "catboost": (Strategy.VIEW,),
+    "bonsai": (Strategy.SUBSET, Strategy.REFERENCE),
+    "lgbm": (Strategy.SUBSET,),
+    "xgb": (Strategy.SUBSET, Strategy.QUANTILE),
+    "catboost": (Strategy.SUBSET,),
 }
 
 
@@ -75,9 +85,9 @@ def folds_of(cell: dict) -> list[tuple[np.ndarray, np.ndarray]]:
 
     Two schemes, because they stress opposite ends of the cost model. A
     walk-forward split gives contiguous folds, which is the shape temporal
-    cross-validation has and the shape a row descriptor encodes as a
-    range. A shuffled k-fold gives scattered ones, which is the worst case
-    for every library here and the case a caller fixes by reordering once.
+    cross-validation has and lets a gather read the parent in one run. A
+    shuffled k-fold gives scattered ones, so a gather skips through the
+    parent.
     """
     n, k = cell["rows"], cell["folds"]
     if cell.get("scheme", "walk_forward") == "walk_forward":
@@ -102,11 +112,11 @@ def run_cv(spec: dict, X, y) -> dict:
     """Run one arm's whole fold loop and report the two numbers."""
     v = resolve(spec[runlog.Row.VARIANT])
     cell = spec[runlog.Row.CELL]
-    want = cell.get("strategy", Strategy.VIEW)
+    want = cell.get("strategy", Strategy.SUBSET)
     if want not in _STRATEGIES[v.lib]:
         raise RuntimeError(
-            f"unsupported: {v.lib} offers no {want!r} fold "
-            f"strategy, only {list(_STRATEGIES[v.lib])}"
+            f"unsupported: this suite has no {want!r} arm for {v.lib}, "
+            f"only {list(_STRATEGIES[v.lib])}"
         )
     folds = folds_of(cell)
     runner = _RUNNERS[v.lib]
@@ -160,7 +170,7 @@ def _fold_loop(folds, y, fit, predict):
 
 
 def run_bonsai(spec, X, y, folds) -> tuple[float, list[float], float, float]:
-    """bonsai, either strategy: one Dataset, then k views or k copies."""
+    """bonsai, either strategy: one Dataset, then k folds made from it."""
     import bonsai
 
     cell = spec[runlog.Row.CELL]
@@ -189,22 +199,22 @@ def run_bonsai(spec, X, y, folds) -> tuple[float, list[float], float, float]:
     ds = bonsai.Dataset(X, y, device=device, n_threads=threads)
     ingest_s = time.perf_counter() - t0
 
-    view = cell.get("strategy", Strategy.VIEW) == Strategy.VIEW
+    by_subset = cell.get("strategy", Strategy.SUBSET) == Strategy.SUBSET
 
     def fit(tr):
-        if view:
+        if by_subset:
             return bonsai.train(pairs, ds.subset(rows=tr))
-        # The materialized baseline: reference= keeps the cuts, so the only
-        # difference from the view arm is that the bins are copied.
+        # reference= keeps the parent's cuts, so the fold holds the bins the
+        # subset arm gathers, made from the raw rows instead.
         fold = bonsai.Dataset(
             np.ascontiguousarray(X[tr]), y[tr], reference=ds, device=device, n_threads=threads
         )
         return bonsai.train(pairs, fold)
 
-    # Both strategies score from the raw test matrix. Scoring the view arm
-    # through ds.subset(rows=te) would send it down the host bin walk a
-    # device-resident view still falls back to, and the arms would then
-    # differ in how they PREDICT rather than in how they build a fold.
+    # Both strategies score from the raw test matrix, as the other libraries'
+    # arms do. Scoring one of them through ds.subset(rows=te) would add a
+    # second gather and a walk over bins to it, and the arms would then differ
+    # in how they PREDICT rather than in how they build a fold.
     scores, t_fit, t_score = _fold_loop(
         folds, y, fit, lambda m, te: m.predict(np.ascontiguousarray(X[te]))
     )
@@ -249,7 +259,7 @@ def run_lgbm(spec, X, y, folds) -> tuple[float, list[float], float, float]:
 
 
 def run_xgb(spec, X, y, folds) -> tuple[float, list[float], float, float]:
-    """xgboost: DMatrix.slice copies the rows and drops the cuts.
+    """xgboost: DMatrix.slice copies the raw rows, and each fit finds cuts.
 
     QuantileDMatrix has no slice at all; a cell asking for one records the
     refusal, since being unable to subset without re-ingesting is the
@@ -294,7 +304,7 @@ def run_xgb(spec, X, y, folds) -> tuple[float, list[float], float, float]:
 
 
 def run_catboost(spec, X, y, folds) -> tuple[float, list[float], float, float]:
-    """catboost: Pool.slice, the only other library that shares its bins."""
+    """catboost: Pool.slice selects raw rows in place, and each fit bins them."""
     from catboost import CatBoostRegressor, Pool
 
     cell = spec[runlog.Row.CELL]
