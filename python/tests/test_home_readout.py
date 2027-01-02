@@ -98,7 +98,7 @@ def test_door_counts_read_their_sources():
 
 
 def test_the_live_nav_holds_every_chapter():
-    assert home_readout.door_counts(_live_nav())["learn"] == 27
+    assert home_readout.door_counts(_live_nav())["learn"] == 28
 
 
 def _page(src_uri: str) -> types.SimpleNamespace:

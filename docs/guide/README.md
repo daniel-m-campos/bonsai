@@ -25,6 +25,7 @@ The code the guide references is the shipping code, not a simplification.
 | 14 | [Feature selection](14-feature-selection.md) | Ten selection methods raced on real data: who wins at which budget, and what it costs |
 | 15 | [Explaining predictions](15-explaining-predictions.md) | Explain one prediction with Shapley values (each feature's share of the prediction, averaged over every order of adding features), then TreeSHAP and a global importance, all checked by hand on a two-feature, 100-day example |
 | 16 | [Multi-target regression](16-multi-target.md) | One tree per target per round, bit-identical to K separate fits, and the K-wide leaf measured and declined |
+| 17 | [Reusing a Dataset](17-reusing-a-dataset.md) | Rolling windows, folds and label sets over one binned matrix, and what each holds in memory |
 
 ## The shape of a chapter
 
@@ -36,8 +37,8 @@ Most chapters share a skeleton:
 - **Try it**: CLI and Python commands, and what to look for.
 - **Gotchas & war stories**: where the [decision log](../decisions.md) supplies genuine ones (a divergence bug, a deadlock, a factor-of-20 normalization mistake), not hypotheticals.
 
-Chapters 0, 7, 14, 15 and 16 run their own section order: 0 is a worked example in steps, 7 covers two methods in one chapter, 14 is built around a measured survey, 15 around one worked example, and 16 replaces In bonsai and Try it with In the code and Quick use. Every chapter but 14 links the implementation, and every chapter has code you can run.
+Chapters 0, 7, 14, 15, 16 and 17 run their own section order: 0 is a worked example in steps, 7 covers two methods in one chapter, 14 is built around a measured survey, 15 around one worked example, 16 replaces In bonsai and Try it with In the code and Quick use, and 17 is a set of recipes with the memory each one holds. Every chapter but 14 links the implementation, and every chapter has code you can run.
 
 ## Reading order
 
-Chapter 0 is the on-ramp. Chapters 1 to 4 are the core algorithm and build on each other. Chapters 5 to 9 are independent; read each as the matching parameter becomes relevant. Chapters 10 and 11 go where the engineering is: GPU training, then performance. Chapters 12 to 16 put the core to work: multiclass, categorical features, feature selection, explaining predictions, then multi-target regression. For why bonsai uses a given data layout or dispatch mechanism, read [decisions.md](../decisions.md), which holds the rationale, measurements, and rejected alternatives, cited by number. For the contracts that must hold across files, read [the invariants](../invariants.md).
+Chapter 0 is the on-ramp. Chapters 1 to 4 are the core algorithm and build on each other. Chapters 5 to 9 are independent; read each as the matching parameter becomes relevant. Chapters 10 and 11 go where the engineering is: GPU training, then performance. Chapters 12 to 16 put the core to work: multiclass, categorical features, feature selection, explaining predictions, then multi-target regression. Chapter 17 is about a workload of many fits: one binned matrix, and the windows, folds and label sets taken from it. For why bonsai uses a given data layout or dispatch mechanism, read [decisions.md](../decisions.md), which holds the rationale, measurements, and rejected alternatives, cited by number. For the contracts that must hold across files, read [the invariants](../invariants.md).
