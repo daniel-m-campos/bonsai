@@ -1,6 +1,6 @@
 {
-  "clone_windows": 37,
-  "shape_clone_windows": 384,
+  "clone_windows": 39,
+  "shape_clone_windows": 386,
   "vocabulary_singletons": 127,
   "contract_prose_lines": 1775,
   "binding_prose_lines": 477,

@@ -72,10 +72,24 @@ inline void fill_column(Dataset const &ds, feature_id_t fid, Histogram &h,
                   });
 }
 
-template <typename OnFilled>
-inline void fill_each_column(Dataset const &ds, floats_view grad, floats_view hess,
-                             SplitInput &node, std::span<feature_id_t const> selected,
-                             ArenaLayout const &carve, OnFilled &&on_filled)
+inline void fill_columns(Dataset const &ds, floats_view grad, floats_view hess,
+                         SplitInput &node, std::span<feature_id_t const> selected,
+                         ArenaLayout const &carve)
+{
+    GhView const gh = node_gh(ds, node, grad, hess);
+    parallel::for_each_index(selected.size(),
+                             [&](size_t s)
+                             {
+                                 node.hists.carve_run(carve, selected, s);
+                                 feature_id_t const fid = selected[s];
+                                 fill_column(ds, fid, node.hists[fid], node.rows,
+                                             node.shape.identity, gh);
+                             });
+}
+
+inline void fill_columns_lone(Dataset const &ds, floats_view grad, floats_view hess,
+                              SplitInput &node, std::span<feature_id_t const> selected,
+                              ArenaLayout const &carve, NodeHistograms &sibling)
 {
     GhView const gh = node_gh(ds, node, grad, hess);
     parallel::for_each_index(selected.size(),
@@ -86,24 +100,8 @@ inline void fill_each_column(Dataset const &ds, floats_view grad, floats_view he
                                  Histogram         &h   = node.hists[fid];
                                  fill_column(ds, fid, h, node.rows, node.shape.identity,
                                              gh);
-                                 on_filled(fid, h);
+                                 sibling[fid] -= h;
                              });
-}
-
-inline void fill_columns(Dataset const &ds, floats_view grad, floats_view hess,
-                         SplitInput &node, std::span<feature_id_t const> selected,
-                         ArenaLayout const &carve)
-{
-    fill_each_column(ds, grad, hess, node, selected, carve,
-                     [](feature_id_t, Histogram const &) {});
-}
-
-inline void fill_columns_lone(Dataset const &ds, floats_view grad, floats_view hess,
-                              SplitInput &node, std::span<feature_id_t const> selected,
-                              ArenaLayout const &carve, NodeHistograms &sibling)
-{
-    fill_each_column(ds, grad, hess, node, selected, carve,
-                     [&](feature_id_t fid, Histogram const &h) { sibling[fid] -= h; });
 }
 
 } // namespace bonsai::fill_detail
