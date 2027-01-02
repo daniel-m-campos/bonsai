@@ -1,10 +1,11 @@
-"""Tests for ``Dataset.subset(rows=...)``, the row view.
+"""Tests for ``Dataset.subset``, ``reorder`` and ``with_labels``.
 
-A view shares its parent's binned plane and selects rows out of it, so the
-tests here are mostly equalities against the materialized copy the view is
-supposed to replace. The copy is always built with ``reference=`` the parent:
-a view carries the parent's cuts by construction, and a copy that refit its
-own would differ for a reason that has nothing to do with the view.
+A subset copies the rows and columns it keeps out of its parent's bins, so the
+tests here are mostly equalities against a Dataset built from the same rows.
+That Dataset is always built with ``reference=`` the parent: a subset carries
+the parent's cuts by construction, and one that refit its own would differ for
+a reason that has nothing to do with the subset. Many test names still say
+"view", the word for a row subset before it owned its rows.
 """
 
 from __future__ import annotations
@@ -52,17 +53,16 @@ def _model_bytes(params, dataset):
         return f.read()
 
 
-def test_full_range_view_is_byte_identical_to_a_plain_fit():
-    """arange(n) selects every row in order, which is the identity: the fit
-    must take exactly the path it takes without a view and produce the same
-    artifact byte for byte."""
+def test_every_row_in_order_fits_as_the_dataset_itself():
+    """arange(n) selects every row in order: the copy holds the parent's bins
+    and fits the same artifact byte for byte."""
     X, y = _blocky_data()
     ds = bonsai.Dataset(X, y)
     view = ds.subset(rows=np.arange(len(X)))
     assert view.n_rows == len(X)
     assert view.shape == (len(X), X.shape[1])
     assert len(view) == len(X)
-    assert "1 range" in repr(view)
+    assert repr(view) == repr(ds)
     assert _model_bytes(_PAIRS, view) == _model_bytes(_PAIRS, ds)
 
 
@@ -89,30 +89,23 @@ def test_view_equals_a_materialized_copy(seed):
         assert _model_bytes(_PAIRS, view) == _model_bytes(_PAIRS, copy), name
 
 
-def test_rle_picks_the_right_representation():
-    """The descriptor is chosen by run-length encoding what the caller passed,
-    and repr says which one it landed on."""
+def test_a_subset_owns_its_rows_whatever_their_shape():
+    """A window, a few blocks and scattered rows all come back as plain
+    Datasets: nothing in the result points at the parent."""
     X, y = _blocky_data()
     ds = bonsai.Dataset(X, y)
-    assert "1 range" in repr(ds.subset(rows=np.arange(len(X))))
-    assert "1 range" in repr(ds.subset(rows=np.arange(100, 900)))
-    assert "1 range" in repr(ds.subset(rows=slice(100, 900)))
     blocks = np.concatenate([np.arange(0, 100), np.arange(500, 700), np.arange(3000, 3100)])
-    assert "3 segments" in repr(ds.subset(rows=blocks))
-    # 400 rows over a 3100-row span is 0.129, printed rounded, not truncated
-    assert "density 0.13" in repr(ds.subset(rows=blocks))
-    rng = np.random.default_rng(0)
-    scattered = np.sort(rng.choice(len(X), size=800, replace=False))
-    assert "gathered" in repr(ds.subset(rows=scattered))
-    # density is the selection's occupancy of its own bounding span
-    assert "density 1.00" in repr(ds.subset(rows=np.arange(100, 900)))
-    assert "shares parent plane" in repr(ds.subset(rows=np.arange(100, 900)))
+    scattered = np.sort(np.random.default_rng(0).choice(len(X), size=800, replace=False))
+    for rows in (np.arange(100, 900), slice(100, 900), blocks, scattered):
+        sub = ds.subset(rows=rows)
+        assert sub.base is None
+        assert repr(sub) == f"Dataset({sub.n_rows} x {X.shape[1]}, cpu)"
 
 
-def test_views_compose_and_base_names_the_root():
-    """Selecting from a view selects from the parent's rows, so composing two
-    selections is one selection through the first; and .base names the plane
-    the rows live in, which is the root, not the intermediate."""
+def test_subsets_compose_and_none_has_a_base():
+    """Selecting from a subset selects from its rows, so composing two
+    selections is one selection through the first; and .base is None all the
+    way down, since each result owns its rows."""
     X, y = _blocky_data()
     ds = bonsai.Dataset(X, y)
     a = np.arange(500, 3500)
@@ -122,8 +115,8 @@ def test_views_compose_and_base_names_the_root():
     assert chained.n_rows == len(b)
     assert _model_bytes(_PAIRS, chained) == _model_bytes(_PAIRS, direct)
     assert ds.base is None
-    assert ds.subset(rows=a).base is ds
-    assert chained.base is ds
+    assert ds.subset(rows=a).base is None
+    assert chained.base is None
 
 
 def test_view_accepts_a_slice_and_a_boolean_mask():
@@ -294,8 +287,8 @@ def test_keeping_every_column_in_order_is_the_same_fit():
 
 
 def test_rows_and_columns_commute():
-    """One order materializes the fold and the other views it; the model must
-    not be able to tell which route it came by."""
+    """Rows then columns and columns then rows copy the same cells; the model
+    must not be able to tell which route it came by."""
     X, y = _blocky_data(n=2000, f=8)
     rows = np.arange(400, 1500)
     cols = ["f6", "f2", "f0"]
@@ -303,9 +296,8 @@ def test_rows_and_columns_commute():
     rows_first = ds.subset(rows=rows).subset(columns=cols)
     cols_first = ds.subset(columns=cols).subset(rows=rows)
     assert rows_first.n_rows == cols_first.n_rows == len(rows)
-    # Only one of them views anything, which is the point of the check.
     assert rows_first.base is None
-    assert cols_first.base is not None
+    assert cols_first.base is None
     assert _model_bytes(_PAIRS, rows_first) == _model_bytes(_PAIRS, cols_first)
 
 
@@ -619,49 +611,57 @@ def test_the_five_fold_walk_forward_loop_runs():
     assert min(scores) > 0.5
 
 
-def test_foreign_cuts_still_refuse_a_view():
-    """A view carries its parent's cuts, and cuts that are not the model's name
-    other splits: the refusal stands rather than answering with the wrong
-    leaves."""
+def test_foreign_cuts_read_a_subsets_own_raw_rows():
+    """A subset carries its parent's cuts, and a model of other cuts cannot
+    route those bins: the read falls back to the subset's raw rows, gathered
+    on that first read, and answers as the array call does."""
     X, y = _blocky_data()
     ds = bonsai.Dataset(X, y)
     elsewhere = bonsai.Dataset((X * 3.0 + 1.0).astype(np.float32), y)
     model = bonsai.train(_READ_PAIRS, elsewhere)
-    with pytest.raises(Exception, match="cut points"):
-        model.predict(ds.subset(rows=np.arange(100, 900)))
-    with pytest.raises(Exception, match="cut points"):
-        model.pred_contribs(ds.subset(rows=np.arange(100, 900)))
+    rows = np.arange(100, 900)
+    sub = ds.subset(rows=rows)
+    assert np.array_equal(model.predict(sub), model.predict(X[rows]))
+    assert np.array_equal(model.pred_contribs(sub), model.pred_contribs(X[rows]))
 
 
-def test_a_wide_binned_view_is_refused_as_an_eval_set():
-    """Above 255 bins there is no row-major mirror, so the binned route the
-    view needs does not exist; the raw walk would read the parent's rows."""
+def test_a_wide_binned_subset_serves_as_an_eval_set():
+    """Above 255 bins there is no row-major mirror, so the eval set is scored
+    from raw rows: a subset's are its own rows, and the history is the one a
+    Dataset of those rows gives."""
     rng = np.random.default_rng(2)
     X = rng.normal(size=(2000, 4)).astype(np.float32)
     y = (X[:, 0] + rng.normal(0, 0.1, 2000)).astype(np.float32)
     ds = bonsai.Dataset(X, y, max_bin=400)
-    with pytest.raises(Exception, match="row view"):
-        bonsai.train(
-            _READ_PAIRS,
-            ds.subset(rows=np.arange(0, 1500)),
-            eval_set=ds.subset(rows=np.arange(1500, 2000)),
-        )
+    train = ds.subset(rows=np.arange(0, 1500))
+    held = np.arange(1500, 2000)
+    got = bonsai.train(_READ_PAIRS, train, eval_set=ds.subset(rows=held)).eval_history
+    want = bonsai.train(
+        _READ_PAIRS, train, eval_set=bonsai.Dataset(X[held], y[held], reference=ds)
+    ).eval_history
+    assert got == want
 
 
-def test_a_view_eval_set_is_refused_on_a_warm_start():
-    """A warm start seeds from raw rows, which a view does not narrow."""
+def test_a_subset_eval_set_seeds_a_warm_start_from_its_own_rows():
+    """A warm start seeds the eval scores from raw rows; a subset's are the
+    rows it kept. The warm rounds are unmeasured NaN placeholders, so the
+    histories are compared after them."""
     X, y = _blocky_data()
     ds = bonsai.Dataset(X, y)
     with tempfile.NamedTemporaryFile(suffix=".msgpack", delete=False) as handle:
         path = handle.name
     bonsai.train(_READ_PAIRS, ds).save(path)
-    with pytest.raises(Exception, match="row view"):
-        bonsai.train(
-            _READ_PAIRS,
-            ds.subset(rows=np.arange(0, 3000)),
-            eval_set=ds.subset(rows=np.arange(3000, 4000)),
-            init_model=path,
-        )
+    warm_rounds = int(_READ_PAIRS["booster.n_iters"])
+    train = ds.subset(rows=np.arange(0, 3000))
+    held = np.arange(3000, 4000)
+    got = bonsai.train(
+        _READ_PAIRS, train, eval_set=ds.subset(rows=held), init_model=path
+    ).eval_history
+    want = bonsai.train(
+        _READ_PAIRS, train, eval_set=(X[held], y[held]), init_model=path
+    ).eval_history
+    assert len(got) > warm_rounds
+    assert got[warm_rounds:] == want[warm_rounds:]
 
 
 # --- what a view does not do: carry the rows it left out through the tree
@@ -891,16 +891,15 @@ def test_a_permutation_moves_the_model_only_by_rounding():
     np.testing.assert_allclose(plain, laid, rtol=0, atol=1e-4)
 
 
-def test_reorder_makes_a_scattered_fold_contiguous():
-    """The point of reordering: a fold that was scattered through the parent
-    becomes a range, which the fill reads as a subspan rather than a gather."""
+def test_a_fold_sliced_from_a_reorder_is_the_scattered_fold():
+    """Sorting rows into group order makes each fold a slice, and the slice
+    is the same rows the scattered selection names."""
     X, y = _blocky_data(n=2000, f=6)
     groups = np.arange(len(X)) % 5
     order = np.argsort(groups, kind="stable")
     ds = bonsai.Dataset(X, y).reorder(rows=order)
     # Group 0 now occupies the first fifth, in one piece.
     fold = ds.subset(rows=slice(0, 400))
-    assert "range" in repr(fold)
     assert fold.n_rows == 400
     # And it is the same 400 rows the scattered selection would have named.
     scattered = bonsai.Dataset(X, y).subset(rows=np.flatnonzero(groups == 0))
@@ -1149,15 +1148,14 @@ def test_with_labels_outlives_its_parent():
     assert _model_bytes(_PAIRS, relabeled) == expected
 
 
-def test_with_labels_base_follows_the_dataset_it_was_given():
+def test_with_labels_has_no_base_before_or_after_a_subset():
     X, y = _blocky_data(n=1000, f=6)
     y_b, _ = _other_targets(X)
     base = bonsai.Dataset(X, y)
     assert base.with_labels(y_b).base is None
     rows = np.arange(100, 600)
-    view = base.subset(rows=rows)
-    assert view.with_labels(y_b[rows]).base is base
-    assert base.with_labels(y_b).subset(rows=rows).base is not base
+    assert base.subset(rows=rows).with_labels(y_b[rows]).base is None
+    assert base.with_labels(y_b).subset(rows=rows).base is None
 
 
 @pytest.mark.parametrize("shape", ["range", "segments", "gather"])
@@ -1252,24 +1250,23 @@ def test_with_labels_does_not_move_a_prediction():
     assert np.array_equal(model.predict(ds.with_labels(y_b)), model.predict(X))
 
 
-def test_with_labels_gives_a_repeated_row_one_label():
-    """A bootstrap view names a row more than once, and the plane holds one
-    label per row: equal labels for the repeats are the draw relabeled, and
-    different ones have no plane to live in."""
+def test_with_labels_gives_each_copy_of_a_repeated_row_its_own_label():
+    """A bootstrap subset holds a row once for each time it was drawn, so the
+    copies take labels and weights of their own, as the rows of
+    ``Dataset(X[rows], ...)`` do."""
     X, y = _blocky_data(n=1000, f=6)
     y_b, _ = _other_targets(X)
     rows = np.array([5, 9, 5, 700, 9])
     base = bonsai.Dataset(X, y)
     draw = base.subset(rows=rows)
-    again = bonsai.Dataset(X, y_b, reference=base).subset(rows=rows)
     pairs = dict(_PAIRS, **{"tree.min_data_in_leaf": "1"})
-    assert _model_bytes(pairs, draw.with_labels(y_b[rows])) == _model_bytes(pairs, again)
     torn = y_b[rows].copy()
     torn[2] += 1.0
-    with pytest.raises(ValueError, match="names row 5 more than once"):
-        draw.with_labels(torn)
-    with pytest.raises(ValueError, match="weights given for it differ"):
-        draw.with_labels(y_b[rows], weight=np.arange(1, 6, dtype=np.float32))
+    weight = np.arange(1, 6, dtype=np.float32)
+    for labels, weights in ((y_b[rows], None), (torn, None), (torn, weight)):
+        again = bonsai.Dataset(X[rows], labels, weight=weights, reference=base)
+        relabeled = draw.with_labels(labels, weight=weights)
+        assert _model_bytes(pairs, relabeled) == _model_bytes(pairs, again)
 
 
 def _constructor_refusal(X, y, weight):

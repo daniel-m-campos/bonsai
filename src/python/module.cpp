@@ -591,20 +591,6 @@ bonsai::cli::LabeledData make_validation_labeled(array_2d const &X, array_1d con
         .labels   = std::vector<float>(y.data(), y.data() + y.shape(0))};
 }
 
-std::string view_shape_phrase(bonsai::RowView const &view)
-{
-    switch (view.form())
-    {
-    case bonsai::RowView::Form::Range:
-        return "1 range";
-    case bonsai::RowView::Form::Segments:
-        return std::format("{} segments", view.n_runs());
-    case bonsai::RowView::Form::Gather:
-        break;
-    }
-    return std::format("{} gathered rows", view.size());
-}
-
 struct IndexAxis
 {
     std::string_view                            keyword;
@@ -840,18 +826,6 @@ class Dataset
         n_features_ = xarg.n_features;
     }
 
-    Dataset(Dataset const &parent, bonsai::RowView rows, nb::object base)
-        : x_(parent.x_), n_features_(parent.n_features_), loaded_(parent.loaded_),
-          view_train_(
-              std::make_shared<bonsai::cli::LabeledData>(bonsai::cli::LabeledData{
-                  .dataset  = parent.bins().with_rows(std::move(rows)),
-                  .features = parent.train_data().features,
-                  .labels   = {}})),
-          base_(std::move(base)), device_id_(parent.device_id_),
-          bin_cfg_(parent.bin_cfg_)
-    {
-    }
-
     Dataset(bonsai::Dataset gathered, std::shared_ptr<RawRows const> x,
             bonsai::BinMapperConfig cfg, std::optional<uint32_t> device_id)
         : x_(std::move(x)), n_features_(gathered.n_features()),
@@ -869,7 +843,7 @@ class Dataset
         };
     }
 
-    Dataset subset(nb::handle self, nb::handle rows, nb::handle columns) const
+    Dataset subset(nb::handle rows, nb::handle columns) const
     {
         if (rows.is_none() && columns.is_none())
         {
@@ -877,31 +851,19 @@ class Dataset
                 "Dataset.subset() needs rows= or columns=: a numpy integer array, a "
                 "slice, a boolean mask, or (for columns) feature names");
         }
-        if (!columns.is_none())
-        {
-            Dataset const narrowed =
-                rows.is_none() ? *this : subset(self, rows, nb::none());
-            auto const names = narrowed.loaded_->mappers.feature_names();
-            std::vector<bonsai::feature_id_t> const keep =
-                parse_index_selection<bonsai::feature_id_t>(columns, names.size(),
-                                                            column_axis(names));
-            require_distinct_columns(keep, names);
-            return {narrowed.bins().select_features(keep), narrowed.raw_rows_of(keep),
-                    narrowed.bin_cfg_, narrowed.device_id_};
-        }
-        std::vector<bonsai::row_id_t> ids =
-            parse_index_selection<bonsai::row_id_t>(rows, n_rows(), row_axis());
-        if (is_view())
-        {
-            std::vector<bonsai::row_id_t> const mine = bins().row_view().materialize();
-            for (bonsai::row_id_t &id : ids)
-            {
-                id = mine[id];
-            }
-        }
-        nb::object base = is_view() ? base_ : nb::borrow(self);
-        return {*this, bonsai::RowView::encode(ids, bins().plane_n_rows()),
-                std::move(base)};
+        std::vector<bonsai::row_id_t> const ids =
+            rows.is_none()
+                ? every_index<bonsai::row_id_t>(n_rows())
+                : parse_index_selection<bonsai::row_id_t>(rows, n_rows(), row_axis());
+        std::vector<bonsai::feature_id_t> const keep =
+            columns.is_none() ? every_index<bonsai::feature_id_t>(n_features_)
+                              : distinct_columns(columns);
+        bonsai::Dataset const source =
+            rows.is_none()
+                ? bins()
+                : bins().with_rows(bonsai::RowView::encode(ids, bins().plane_n_rows()));
+        return {source.select_features(keep), raw_rows_of(ids, keep), bin_cfg_,
+                device_id_};
     }
 
     Dataset with_labels(nb::handle y, nb::handle weight) const
@@ -923,7 +885,7 @@ class Dataset
         return relabeled(bins().with_labels(yarg.view(), weights));
     }
 
-    Dataset reorder(nb::handle self, nb::handle rows) const
+    Dataset reorder(nb::handle rows) const
     {
         if (rows.is_none())
         {
@@ -948,21 +910,7 @@ class Dataset
             }
             seen[id] = true;
         }
-        Dataset const                     laid = subset(self, rows, nb::none());
-        std::vector<bonsai::feature_id_t> every_column(n_features_);
-        std::iota(every_column.begin(), every_column.end(), bonsai::feature_id_t{0});
-        return {laid.bins().materialize(), laid.raw_rows_of(every_column), bin_cfg_,
-                laid.device_id_};
-    }
-
-    bool is_view() const
-    {
-        return view_train_ != nullptr;
-    }
-
-    nb::object base() const
-    {
-        return base_;
+        return subset(rows, nb::none());
     }
 
     std::string device() const
@@ -1002,7 +950,7 @@ class Dataset
     void stage_raw_rows() const
     {
         bonsai::cli::FeatureBuffer &features = loaded_->train.features;
-        if (x_ && !is_view() && features.borrowed.empty())
+        if (x_ && features.borrowed.empty())
         {
             features = x_->borrowed();
         }
@@ -1020,26 +968,12 @@ class Dataset
 
     bonsai::cli::LabeledData const &train_data() const
     {
-        return view_train_ ? *view_train_ : loaded_->train;
+        return loaded_->train;
     }
 
     bonsai::Dataset const &bins() const
     {
         return train_data().dataset;
-    }
-
-    [[noreturn]] void refuse_view(char const *method, char const *because) const
-    {
-        throw std::invalid_argument(
-            std::format("this Dataset is a row view (its .base names the plane it "
-                        "selects from), and {} {}. Materialize the rows with "
-                        "Dataset(X[idx], y[idx], reference=parent).",
-                        method, because));
-    }
-
-    bonsai::RowView const &row_view() const
-    {
-        return bins().row_view();
     }
 
     array_2d const &host_matrix(char const *method) const
@@ -1062,12 +996,6 @@ class Dataset
                                       .features = train_data().features,
                                       .labels   = {}};
         Dataset                  out = *this;
-        if (is_view())
-        {
-            out.view_train_ =
-                std::make_shared<bonsai::cli::LabeledData>(std::move(data));
-            return out;
-        }
         out.loaded_ = std::make_shared<bonsai::cli::LoadedTrainValidation>(
             bonsai::cli::LoadedTrainValidation{.mappers    = loaded_->mappers,
                                                .train      = std::move(data),
@@ -1075,14 +1003,32 @@ class Dataset
         return out;
     }
 
+    template <typename Index> static std::vector<Index> every_index(size_t n)
+    {
+        std::vector<Index> all(n);
+        std::iota(all.begin(), all.end(), Index{0});
+        return all;
+    }
+
+    std::vector<bonsai::feature_id_t> distinct_columns(nb::handle columns) const
+    {
+        auto const                        names = loaded_->mappers.feature_names();
+        std::vector<bonsai::feature_id_t> keep =
+            parse_index_selection<bonsai::feature_id_t>(columns, names.size(),
+                                                        column_axis(names));
+        require_distinct_columns(keep, names);
+        return keep;
+    }
+
     std::shared_ptr<RawRows const>
-    raw_rows_of(std::span<bonsai::feature_id_t const> columns) const
+    raw_rows_of(std::span<bonsai::row_id_t const>     rows,
+                std::span<bonsai::feature_id_t const> columns) const
     {
         if (!x_)
         {
             return nullptr;
         }
-        return std::make_shared<RawRows const>(*x_, row_view().materialize(), columns);
+        return std::make_shared<RawRows const>(*x_, rows, columns);
     }
 
     static void check_reference(Dataset const                 &reference,
@@ -1124,10 +1070,8 @@ class Dataset
     size_t                                              n_features_ = 0;
     std::shared_ptr<bonsai::cli::LoadedTrainValidation> loaded_ =
         std::make_shared<bonsai::cli::LoadedTrainValidation>();
-    std::shared_ptr<bonsai::cli::LabeledData> view_train_;
-    nb::object                                base_ = nb::none();
-    std::optional<uint32_t>                   device_id_;
-    bonsai::BinMapperConfig                   bin_cfg_;
+    std::optional<uint32_t> device_id_;
+    bonsai::BinMapperConfig bin_cfg_;
 };
 
 // sync: readers are const and may run concurrently because the bindings
@@ -1237,13 +1181,6 @@ class Model
         if (mappers_.same_cuts(ds.loaded().mappers))
         {
             return std::nullopt;
-        }
-        if (ds.is_view())
-        {
-            ds.refuse_view(method,
-                           "was binned with different cut points than this model's, "
-                           "so the only route left reads the raw rows its parent "
-                           "retained, which are the parent's rows");
         }
         if (!ds.has_host_matrix())
         {
@@ -1666,30 +1603,11 @@ resolve_eval_dataset(Dataset const &dataset, bonsai::Config const &cfg, bool war
             "mirror). Pass eval_set=(X_valid, y_valid), or build the Dataset "
             "from a host array.");
     }
-    if (!dataset.is_view())
+    if (warm_start || !dataset.bins().bins_are_u8())
     {
-        if (warm_start || !dataset.bins().bins_are_u8())
-        {
-            dataset.stage_raw_rows();
-        }
-        check_eval_labels(dataset.train_data().plane_labels(), cfg);
-        return std::cref(dataset.train_data());
+        dataset.stage_raw_rows();
     }
-    if (warm_start)
-    {
-        dataset.refuse_view("eval_set", "seeds an init_model warm start from raw "
-                                        "rows, which are its parent's");
-    }
-    if (!dataset.bins().bins_are_u8())
-    {
-        dataset.refuse_view("eval_set",
-                            "carries more than 255 bins, which have no row-major "
-                            "mirror for the binned walk to route, leaving only the "
-                            "raw rows its parent retained");
-    }
-    check_eval_labels(dataset.row_view().gather(dataset.train_data().plane_labels(),
-                                                dataset.n_targets()),
-                      cfg);
+    check_eval_labels(dataset.train_data().plane_labels(), cfg);
     return std::cref(dataset.train_data());
 }
 
@@ -2195,13 +2113,7 @@ Model load(std::string const &path)
 
 std::string dataset_repr(Dataset const &d)
 {
-    std::string const view =
-        d.is_view()
-            ? std::format(", view: {}, density {:.2f}, shares parent plane",
-                          view_shape_phrase(d.row_view()), d.row_view().density())
-            : "";
-    return std::format("Dataset({} x {}, {}{})", d.n_rows(), d.n_features(), d.device(),
-                       view);
+    return std::format("Dataset({} x {}, {})", d.n_rows(), d.n_features(), d.device());
 }
 
 constexpr std::string_view k_params_sig =
@@ -2514,9 +2426,7 @@ NB_MODULE(_bonsai, m)
         .def_prop_ro("device", &Dataset::device,
                      "Where the binned columns live: \"cuda\" for a "
                      "device-binned dataset, \"cpu\" otherwise.")
-        .def_prop_ro("n_rows", &Dataset::n_rows,
-                     "Rows a fit visits: the binned matrix's, or the "
-                     "selection's on a view.")
+        .def_prop_ro("n_rows", &Dataset::n_rows, "Rows in the binned matrix.")
         .def_prop_ro("n_targets", &Dataset::n_targets,
                      "Targets per row: 1 for a vector ``y``, the columns of a 2-D one.")
         .def_prop_ro("n_features", &Dataset::n_features,
@@ -2531,113 +2441,83 @@ NB_MODULE(_bonsai, m)
             "(n_rows, n_features), the way an array reports it. IDE variable "
             "explorers read it for their size column.")
         .def("__len__", [](Dataset const &d) { return d.n_rows(); })
-        .def_prop_ro("base", &Dataset::base,
-                     "The Dataset whose binned plane this one selects rows out "
-                     "of, or None when it owns its own, the way "
-                     "``numpy.ndarray.base`` reads. A chained view names the "
-                     "root, not the view it was taken from.")
+        .def_prop_ro(
+            "base", [](Dataset const &) { return nb::none(); },
+            "Always None: every Dataset owns its binned data, the way "
+            "``numpy.ndarray.base`` reads on an array that owns its buffer. "
+            "Kept for code that asked whether a ``subset`` was a view.")
         .def(
-            "subset", [](nb::object self, nb::handle rows, nb::handle columns)
-            { return nb::cast<Dataset const &>(self).subset(self, rows, columns); },
-            nb::arg("rows") = nb::none(), nb::arg("columns") = nb::none(),
+            "subset", [](Dataset const &self, nb::handle rows, nb::handle columns)
+            { return self.subset(rows, columns); }, nb::arg("rows") = nb::none(),
+            nb::arg("columns") = nb::none(),
             nb::sig("def subset(self, "
                     "rows: slice | collections.abc.Sequence[int] | "
                     "NDArray[numpy.integer] | NDArray[numpy.bool] | None = None, "
                     "columns: slice | collections.abc.Sequence[int] | "
                     "collections.abc.Sequence[str] | NDArray[numpy.integer] | "
                     "NDArray[numpy.bool] | None = None) -> Dataset"),
-            "Select rows and/or columns out of this Dataset.\n"
+            "Select rows and/or columns into a Dataset of their own.\n"
             "\n"
-            "Rows share the parent's binned plane and cost nothing: a view of a "
-            "device-resident parent predicts, explains and scores on the device, "
-            "in place. Columns rewrite it: the kept columns are gathered into a "
-            "plane the result owns, renumbered from zero, which packs them into "
-            "full device tiles; rows apply first, so it gathers only survivors. "
-            "The raw rows of a parent built from a host array are not copied "
-            "with them: the result keeps its selection of that array and "
-            "gathers the floats the first time something reads raw rows, which "
-            "is ``predict`` under a model of other cut points, or an "
-            "``eval_set`` scored under a warm start or above 255 bins. A fit "
-            "never does. Leave the array unchanged until then.\n"
+            "The kept rows and columns are copied out of this Dataset's bins, "
+            "in the order given, into binned data the result owns. Nothing is "
+            "binned again, so the call costs less than building a Dataset from "
+            "the same rows, and a device Dataset is copied on the device: the "
+            "result reports that device and never passes through the host. "
+            "Columns are renumbered from zero, which packs them into full "
+            "device tiles.\n"
             "\n"
-            "The result is a Dataset that ``train`` fits on the selected rows, "
-            "that ``eval_set`` scores over exactly those rows, and that "
-            "``predict`` and its family answer one row per selected row in the "
-            "selection's order. Nothing is copied: the bins, the cut points "
-            "and the row-major mirror stay with the parent, so k folds cost "
-            "one plane rather than k. Selections compose, and positions are "
-            "always into the Dataset they are given to.\n"
+            "The result is an ordinary Dataset. ``train`` fits on it, "
+            "``eval_set`` scores it, and ``predict`` and its family answer one "
+            "row per kept row in the order given. A fit on it is the fit on "
+            "``Dataset(X[rows], y[rows], reference=self)``, byte for byte. "
+            "Selections compose, and positions are always into the Dataset "
+            "they are given to.\n"
             "\n"
-            "A fit over a view is about the selected rows and no others. It "
-            "does not carry the rows left out through each finished tree the "
-            "way a subsampled fit carries the rows its draw dropped, since "
-            "those rejoin the next tree and a view's never do. So the rows "
-            "outside the selection keep stale training scores. Nothing the "
-            "view's fit produces reads them, and ``predict`` recomputes from "
-            "the trees regardless.\n"
+            "A subset holds its own memory next to this Dataset's: one byte a "
+            "cell, two above 255 bins. Drop this Dataset, and any Model trained "
+            "on it, to get that memory back.\n"
             "\n"
-            "A fit over a view is the fit over the same rows binned again with "
-            "``reference=``: byte for byte on a device grower, and on a host "
-            "grower at one thread. A host fit on more threads can differ in "
-            "rounding, since the fill adds a node's gradients in an order that "
-            "follows its share of the plane. Two samplers are outside this. "
-            "``mvs`` on a device grower takes a view's gradients and draw from "
-            "the host and a copy's from the device. Where a view names a row "
-            "twice, ``mvs`` weighs it once and ``goss`` scales its copies alike.\n"
+            "The raw rows of a Dataset built from a host array are not copied: "
+            "the result keeps its selection of that array and gathers the "
+            "floats the first time something reads raw rows, which is "
+            "``predict`` under a model of other cut points, or an ``eval_set`` "
+            "scored under a warm start or above 255 bins. A fit never does. "
+            "Leave the array unchanged until then.\n"
             "\n"
             "Parameters\n"
             "----------\n"
             "rows : integer array, slice, or boolean mask\n"
-            "    Which rows to keep. The order is kept as given and duplicates "
-            "count once each, so a bootstrap draw weighs the way the "
-            "materialized copy of it would. Out-of-range and negative indices "
-            "raise: row ids index the binned plane and do not wrap.\n"
+            "    Which rows to keep, in the order given. A row named twice "
+            "becomes two rows, so a bootstrap draw is the Dataset of that "
+            "draw. Out-of-range and negative indices raise.\n"
             "columns : integer array, slice, boolean mask, or feature names\n"
-            "    Which features to keep, in the order given. Unlike rows this "
-            "copies: the bins are gathered into a new plane, so the result "
-            "owns its columns and its ``base`` is None. The gather stays "
-            "wherever the parent's bins were: a device-resident parent is "
-            "rewritten on the device and the result reports that device, so a "
-            "feature-selection loop never round-trips through the host. "
-            "Out-of-range, negative and repeated columns raise, and an unknown "
-            "name raises KeyError.\n"
+            "    Which features to keep, in the order given. Out-of-range, "
+            "negative and repeated columns raise, and an unknown name raises "
+            "KeyError.\n"
             "\n"
             "Returns\n"
             "-------\n"
             "Dataset\n"
-            "    With ``rows=`` alone, a view whose ``base`` is the Dataset "
-            "that owns the plane. With ``columns=``, a Dataset that owns its "
-            "own plane and whose ``base`` is None.")
+            "    A Dataset that owns its binned data.")
         .def(
-            "reorder", [](nb::object self, nb::handle rows)
-            { return nb::cast<Dataset const &>(self).reorder(self, rows); },
-            nb::arg("rows") = nb::none(),
+            "reorder", [](Dataset const &self, nb::handle rows)
+            { return self.reorder(rows); }, nb::arg("rows") = nb::none(),
             nb::sig("def reorder(self, "
                     "rows: slice | collections.abc.Sequence[int] | "
                     "NDArray[numpy.integer] | None = None) -> Dataset"),
-            "The same rows in a different order, laid out that way.\n"
+            "The same rows in a different order.\n"
             "\n"
-            "Unlike ``subset(rows=)``, which describes an order and leaves the "
-            "bins where they are, this rewrites the plane so the order is the "
-            "storage. That is worth doing when the same selections will be fit "
-            "repeatedly: a scattered fold costs a gather on every histogram "
-            "fill of every tree, while a fold laid out contiguously is a range "
-            "the fill reads as a subspan and the device reads fully "
-            "coalesced.\n"
-            "\n"
-            "The usual arrangement is to sort rows into group order once, "
+            "``subset(rows=rows)`` that first checks ``rows`` names every row "
+            "exactly once. The usual use is to sort rows into group order once, "
             "after which each fold is a slice::\n"
             "\n"
             "    order = np.argsort(groups, kind=\"stable\")\n"
             "    ds = bonsai.Dataset(X, y).reorder(rows=order)\n"
             "    fold = ds.subset(rows=slice(0, n_first_group))\n"
             "\n"
-            "The result is an ordinary Dataset in the new order: row i is the "
-            "row ``rows[i]`` named, and labels, predictions and contributions "
-            "all follow that order, the way ``X[order]`` would. Nothing is "
-            "un-permuted behind the caller's back, because the contiguity is "
-            "the thing being bought and hiding it would put it out of "
-            "reach.\n"
+            "Row i of the result is the row ``rows[i]`` named, and labels, "
+            "predictions and contributions all follow that order, the way "
+            "``X[order]`` would.\n"
             "\n"
             "Parameters\n"
             "----------\n"
@@ -2648,7 +2528,7 @@ NB_MODULE(_bonsai, m)
             "Returns\n"
             "-------\n"
             "Dataset\n"
-            "    A Dataset that owns its own plane; its ``base`` is None.")
+            "    A Dataset that owns its binned data.")
         .def(
             "with_labels", [](Dataset const &self, nb::handle y, nb::handle weight)
             { return self.with_labels(y, weight); }, nb::arg("y"),
@@ -2659,22 +2539,23 @@ NB_MODULE(_bonsai, m)
             "when given.\n"
             "\n"
             "Nothing is binned or copied: the result shares this Dataset's "
-            "plane, cut points and feature names and keeps them alive, on the "
-            "host or the device, so several targets or weightings over one "
-            "matrix hold one plane. A fit on it is the fit ``Dataset(X, y, "
-            "weight=w, reference=self)`` gives, and it composes with ``subset`` "
-            "and ``reorder`` in either order (a row view fits as ``subset`` "
-            "states)::\n"
+            "binned data, cut points and feature names and keeps them alive, "
+            "on the host or the device, so several targets or weightings over "
+            "one matrix hold the bins once. A fit on it is the fit ``Dataset(X, "
+            "y, weight=w, reference=self)`` gives. It composes with ``subset`` "
+            "and ``reorder`` in either order; take the subset first when "
+            "several label sets share its rows, so the rows are copied once::\n"
             "\n"
             "    other = base.with_labels(y_b)                # weights kept\n"
             "    plain = base.with_labels(y_b, weight=None)   # unweighted\n"
-            "    fold = base.with_labels(y_c, weight=w_c).subset(rows=rows)\n"
+            "    fold = base.subset(rows=rows)\n"
+            "    fits = [fold.with_labels(y_k[rows]) for y_k in targets]\n"
             "\n"
             "Parameters\n"
             "----------\n"
             "y : float32 array, shape (n_rows,) or (n_rows, n_targets)\n"
-            "    Labels in this Dataset's row order, a view's own order on a "
-            "view, under the constructor's rules. The target count may change.\n"
+            "    Labels in this Dataset's row order, under the constructor's "
+            "rules. The target count may change.\n"
             "weight : float32 array, shape (n_rows,), or None, optional\n"
             "    Left out, this Dataset's weights are kept. An array replaces "
             "them under the constructor's rules; ``None`` clears them.\n"
@@ -2682,13 +2563,12 @@ NB_MODULE(_bonsai, m)
             "Returns\n"
             "-------\n"
             "Dataset\n"
-            "    Over the same rows, with the same ``base``.\n"
+            "    Over the same rows, sharing this Dataset's binned data.\n"
             "\n"
             "Raises\n"
             "------\n"
             "ValueError\n"
-            "    As the constructor raises, or when a view selects a row twice "
-            "and is given two values for it.")
+            "    As the constructor raises.")
         .def("__repr__", &dataset_repr);
 
     m.def("train", &train_dataset, nb::arg("params").none(), nb::arg("dataset"),
