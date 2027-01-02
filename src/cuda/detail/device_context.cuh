@@ -313,7 +313,6 @@ struct CudaDeviceContext
         Staged<double>                     loss_partial;
         DeviceObjective                    objective;
         NodeTable                          nodes;
-        RowMap                             rows;
         std::shared_ptr<IngestPlane const> adopted;
         uint8_t const                     *bin_source = nullptr;
         bool                               armed      = false;
@@ -323,11 +322,11 @@ struct CudaDeviceContext
         size_t                             active     = 0;
         float                             *scores_at()
         {
-            return scores.data() + (active * rows.n);
+            return scores.data() + (active * plane_rows);
         }
         float *labels_at()
         {
-            return labels.data() + (active * rows.n);
+            return labels.data() + (active * plane_rows);
         }
     };
 

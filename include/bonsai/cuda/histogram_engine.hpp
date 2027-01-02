@@ -304,11 +304,11 @@ class CudaHistogramEngine
     void resident_shrink(float factor, float anchor);
     void eval_shrink(float factor, float anchor);
 
-    // The validation plane: eval_begin adopts the rows' device plane in place
-    // or uploads them retiled, with the labels when the kind has a device
-    // loss and the view-length seed scores, once per fit; false when the
+    // The validation plane: eval_begin adopts the set's device plane in place
+    // or uploads its bins retiled, with the labels when the kind has a device
+    // loss and one seed score per row, once per fit; false when the
     // mirror is not u8 (and any prior arming is dropped). eval_accumulate
-    // walks the finished tree there by view position; with a device loss it
+    // walks the finished tree over every row; with a device loss it
     // returns the round's loss (at most 8 KiB moved), else scores_out. A
     // K-target validation set hands its n x K seed block and is held as K
     // columns; it arms only with a device loss, eval_select names the column

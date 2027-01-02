@@ -1958,17 +1958,7 @@ void stage_eval_labels(EvalPlane &veval, Dataset const &valid,
     {
         return;
     }
-    auto const  &view = valid.row_view();
-    size_t const n    = valid.view_n_rows();
-    if (view.is_identity())
-    {
-        upload_columns(veval.labels, valid.labels(), n, k);
-    }
-    else
-    {
-        auto const gathered = view.gather(valid.labels(), k);
-        upload_columns(veval.labels, gathered, n, k);
-    }
+    upload_columns(veval.labels, valid.labels(), valid.plane_n_rows(), k);
     veval.loss_partial.reserve(1024);
 }
 
@@ -1988,15 +1978,13 @@ bool adopt_eval_plane(EvalPlane &veval, Dataset const &valid)
     veval.adopted    = plane;
     veval.bin_source = cp->bins8.data();
     veval.plane_rows = valid.plane_n_rows();
-    veval.rows.stage(valid.row_view());
     return true;
 }
 
 void retile_eval_plane(EvalPlane &veval, Dataset const &valid)
 {
-    RowIndex const index{valid.row_view()};
-    size_t const   n_rows  = index.size();
-    size_t const   n_feats = valid.n_features();
+    size_t const n_rows  = valid.plane_n_rows();
+    size_t const n_feats = valid.n_features();
     // perf: Rearrange the host bins into the device plane's tile order once; the
     // per-round walk then reads the same addressing as the training plane.
     // Parallel over rows: serial, this pass costs more than the walks it
@@ -2011,13 +1999,12 @@ void retile_eval_plane(EvalPlane &veval, Dataset const &valid)
                 tiled[tiled_cell(static_cast<uint32_t>(f), static_cast<uint32_t>(k),
                                  static_cast<uint32_t>(n_rows),
                                  static_cast<uint32_t>(n_feats))] =
-                    static_cast<uint8_t>(valid.bin_at(f, index[k]));
+                    static_cast<uint8_t>(valid.bin_at(f, k));
             }
         });
     veval.bins.upload(tiled.data(), tiled.size());
     veval.bin_source = veval.bins.data();
     veval.plane_rows = n_rows;
-    veval.rows.stage({}, n_rows);
 }
 
 } // namespace
@@ -2029,7 +2016,7 @@ bool CudaDeviceContext::eval_begin(Dataset const &valid, DeviceObjective objecti
     veval.adopted.reset();
     size_t const k = valid.n_targets();
     if (!valid.bins_are_u8() || valid.n_features() == 0 ||
-        initial_scores.size() != valid.view_n_rows() * k)
+        initial_scores.size() != valid.plane_n_rows() * k)
     {
         return false;
     }
@@ -2049,16 +2036,16 @@ bool CudaDeviceContext::eval_begin(Dataset const &valid, DeviceObjective objecti
         nb[f] = static_cast<uint32_t>(valid.n_bins(f));
     }
     veval.n_bins.upload(nb.data(), nb.size());
-    upload_columns(veval.scores, initial_scores, valid.view_n_rows(), k);
+    upload_columns(veval.scores, initial_scores, valid.plane_n_rows(), k);
     veval.n_feats   = n_feats;
     veval.n_targets = k;
     veval.active    = 0;
     veval.armed     = true;
     if (prof_counters.enabled)
     {
-        std::fprintf(stderr,
-                     "cuda eval plane armed: rows=%zu plane=%zu adopted=%d feats=%zu\n",
-                     veval.rows.n, veval.plane_rows, veval.adopted ? 1 : 0, n_feats);
+        std::fprintf(
+            stderr, "cuda eval plane armed: rows=%zu plane=%zu adopted=%d feats=%zu\n",
+            veval.plane_rows, veval.plane_rows, veval.adopted ? 1 : 0, n_feats);
     }
     return true;
 }
@@ -2086,12 +2073,12 @@ void CudaDeviceContext::resident_shrink(float factor, float anchor)
 
 void CudaDeviceContext::eval_shrink(float factor, float anchor)
 {
-    if (!veval.armed || veval.rows.n == 0)
+    if (!veval.armed || veval.plane_rows == 0)
     {
         return;
     }
     auto       lap = prof_counters.lap();
-    auto const n   = static_cast<uint32_t>(veval.rows.n);
+    auto const n   = static_cast<uint32_t>(veval.plane_rows);
     score_shrink_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
         veval.scores_at(), n, factor, anchor);
     check(cudaGetLastError(), "eval score shrink launch");
@@ -2105,11 +2092,10 @@ std::optional<float> CudaDeviceContext::eval_accumulate(
     auto lap = prof_counters.lap();
     veval.nodes.stage(nodes);
 
-    auto const n = static_cast<uint32_t>(veval.rows.n);
+    auto const n = static_cast<uint32_t>(veval.plane_rows);
     route_add_kernel<<<covering_grid(n), dim3(k_linear_threads)>>>(
-        veval.bin_source, veval.n_bins.data(), static_cast<uint32_t>(veval.plane_rows),
-        static_cast<uint32_t>(veval.n_feats), veval.nodes.ref(), lr, veval.scores_at(),
-        n, veval.rows.data(), nullptr);
+        veval.bin_source, veval.n_bins.data(), n, static_cast<uint32_t>(veval.n_feats),
+        veval.nodes.ref(), lr, veval.scores_at(), n, nullptr, nullptr);
     check(cudaGetLastError(), "eval route+add launch");
     if (has_device_form(veval.objective))
     {
