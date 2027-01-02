@@ -773,16 +773,15 @@ def _device_scoring_lines(shape):
 
 @requires_cuda
 @pytest.mark.parametrize("shape", ["range", "segments", "gather"])
-def test_a_view_of_a_device_resident_parent_predicts_on_the_device(shape):
-    """The plane is on the device and there is no host matrix to fall back
-    to. A view hands its row ids to the device walks, which read the parent
-    plane in place: the predict and SHAP lines report the view's rows against
-    the parent's plane."""
+def test_a_subset_of_a_device_parent_predicts_on_the_device(shape):
+    """A subset of a device-resident parent is gathered on the device into a
+    plane of its own, so the predict and SHAP lines report the subset's row
+    count for the rows walked and for the plane."""
     n_rows = len(_blocky_data()[0])
     idx = _row_shapes(n_rows)[shape]
     lines = _device_scoring_lines(shape)
-    assert re.search(rf"cuda-predict: .*rows={len(idx)} plane={n_rows} ", lines), lines
-    assert re.search(rf"cuda-shap: .*rows={len(idx)} plane={n_rows} ", lines), lines
+    assert re.search(rf"cuda-predict: .*rows={len(idx)} plane={len(idx)} ", lines), lines
+    assert re.search(rf"cuda-shap: .*rows={len(idx)} plane={len(idx)} ", lines), lines
 
 
 _DEVICE_EVAL_WORKER = """
@@ -837,16 +836,17 @@ def _device_eval_lines(shape):
 
 @requires_cuda
 @pytest.mark.parametrize("shape", ["range", "segments", "gather"])
-def test_an_eval_set_view_of_a_device_resident_parent_scores_on_the_device(shape):
-    """One holdout on the device, split by view into the eval set: each round
-    walks the parent plane in place through the view's ids, so the plane is
-    adopted rather than retiled through the host, and the history (and the
-    early stop it drives) matches a copied eval set within device rounding."""
+def test_an_eval_subset_of_a_device_parent_scores_on_the_device(shape):
+    """A subset of a device-resident holdout has a device plane of its own, so
+    an eval set of it is adopted rather than retiled through the host, and the
+    history (and the early stop it drives) matches a copied eval set within
+    device rounding. The child fits against the subset and against the copy,
+    and both print the same line, so it must appear twice."""
     n_rows = len(_blocky_data()[0])
     idx = _row_shapes(n_rows)[shape]
     lines = _device_eval_lines(shape)
-    armed = rf"cuda eval plane armed: rows={len(idx)} plane={n_rows} adopted=1 "
-    assert re.search(armed, lines), lines
+    armed = rf"cuda eval plane armed: rows={len(idx)} plane={len(idx)} adopted=1 "
+    assert len(re.findall(armed, lines)) == 2, lines
 
 
 # Reorder =========================================================================================
